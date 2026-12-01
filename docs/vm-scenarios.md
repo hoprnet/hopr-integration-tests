@@ -48,12 +48,13 @@ scripts/vm/vm-run.sh --host root@100.64.0.20 --vmid 100 \
   --script step1.sh --script step2.sh --timeout 120 --collect /tmp/out --out ./results
 ```
 
-Exit codes: 0 all steps passed, 1 a step failed or timed out, 3 the VM never got ready, 4 collect failed.
+Exit codes: 0 all steps passed, 1 a step failed or timed out, 2 usage, 3 the VM never got ready, 4 collect failed,
+5 transport error. `--out` must be empty or absent, so a run never mixes with an older one (the default is `./vm-run-<vmid>-<epoch>`).
 
-## Verified
+## Tests
 
-On `proxmox-01`, a clone of the client template, 2026-12-01 (this was the first version of the script in `gitops`, one step): output, exit code
-and a collected directory came back; a readiness command that never succeeds gave exit 3; a step over its timeout gave
-`timeout`; a missing collect directory gave exit 4. The multi-step form here was not run: the host was unreachable
-when it was written. Not verified with a real client (no config or identity yet) or through the Proxmox API with a token
-(it needs `VM.GuestAgent.Unrestricted`).
+`scripts/vm/test-vm-run.sh` runs the runner against a fake `ssh` that plays the Proxmox host, so it needs no host. It covers
+the argument quoting (a readiness command and a collect path with spaces), the result files, every exit code, `--keep-going`,
+the timeout record, a transport error that is not a timeout, and the output directory rules. It does not cover the real
+guest agent, the real kill inside a VM, or the Proxmox API with a token (that needs `VM.GuestAgent.Unrestricted`); those
+are checked on a Proxmox host.
