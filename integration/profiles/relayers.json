@@ -1,0 +1,376 @@
+{
+  "schema": "hopr-relayer-profiles/v1",
+  "about": {
+    "network": "piz-palu-prod",
+    "measured": "2026-12-01",
+    "sources": {
+      "ct": "30 days of ct-app echo metrics, 242 relayers on 74 hosts, classified by ASN and relayers per IP",
+      "prober": "edgli entry -> one pinned relay -> GVPN exit amsterdam-02 -> back on 0-hop SURBs, from one home vantage point"
+    },
+    "method": "relay delay = relay RTT - direct RTT (the return path skips the relay); class loss = 1 - class CT echo p50 / 0.87 (Init7, the measured relay)"
+  },
+  "semantics": {
+    "delay.one_way_ms": "delay a relay adds to each packet it forwards; p95_max/p99_max are upper bounds",
+    "loss.rate": "share of forwarded packets not delivered in time (CT counts slow as lost)",
+    "loss.mean_burst": "mean consecutive losses; null = unknown (treat as independent)",
+    "rate_pps": "packet rate where the added delay starts to grow; null = unknown",
+    "relayers_per_host": "co-location: relayers on one IP share CPU and uplink",
+    "confidence": "measured = prober on production; ranking = CT-derived, order is reliable, absolute values are not",
+    "population": "hosts and relayers of the class on production; class rows add up to network.relayers / network.hosts",
+    "localcluster": "the profile as a hoprd-localcluster per_node entry: delay spec, loss share, rate_pps (datagrams/s) and shared host"
+  },
+  "usage": {
+    "requires": "hoprd-localcluster with per_node loss / rate_pps / host (hoprd branch feat/localcluster-loss-rate)",
+    "latency_yaml": "default: links.entry-exit.localcluster; per_node.<node index>: profiles.<name>.localcluster",
+    "example": {
+      "default": "uniform:12ms,30ms",
+      "per_node": {
+        "1": {
+          "delay": "uniform:14ms,26ms",
+          "loss": 0.72,
+          "rate_pps": 50,
+          "host": "dc-shared"
+        },
+        "2": {
+          "delay": "uniform:14ms,26ms",
+          "loss": 0.72,
+          "rate_pps": 50,
+          "host": "dc-shared"
+        },
+        "3": {
+          "delay": "uniform:14ms,26ms",
+          "loss": 0.4
+        }
+      }
+    }
+  },
+  "network": {
+    "relayers": 242,
+    "hosts": 74,
+    "hosts_by_relayers_per_host": {
+      "1": 36,
+      "2-5": 31,
+      "7-30": 7
+    },
+    "largest_hosts_relayers": [
+      30,
+      30,
+      12,
+      12,
+      11,
+      10
+    ],
+    "largest_6_hosts_share": 0.43,
+    "providers": {
+      "Hetzner": {
+        "relayers": 102,
+        "share": 0.42
+      },
+      "other": {
+        "relayers": 89,
+        "share": 0.37
+      },
+      "OVH": {
+        "relayers": 51,
+        "share": 0.21
+      }
+    }
+  },
+  "links": {
+    "entry-exit": {
+      "description": "one-way edge entry <-> exit without relay (half the direct RTT, incl. exit processing)",
+      "one_way_ms": {
+        "p5": 12.2,
+        "p25": 15.8,
+        "p50": 19.1,
+        "p75": 30.1,
+        "p95": 163.8
+      },
+      "localcluster": "uniform:12ms,30ms"
+    }
+  },
+  "profiles": {
+    "fiber-single": {
+      "description": "single relayer on residential fiber (Init7, CH): the best production hosts",
+      "source": "measured",
+      "confidence": "measured",
+      "delay": {
+        "one_way_ms": {
+          "p1": 14.0,
+          "p50": 20.4,
+          "p75": 24.7,
+          "p95_max": 106.4,
+          "p99_max": 170.2
+        }
+      },
+      "loss": {
+        "rate": 0.0,
+        "upper_bound": 0.005,
+        "mean_burst": 1.0
+      },
+      "rate_pps": 50,
+      "relayers_per_host": {
+        "min": 1,
+        "p50": 1,
+        "max": 1
+      },
+      "evidence": {
+        "prober": "0 of 600 lost at <=20 pps, 1 of 1000 at 50 pps; added p50 25 ms at 20 pps, 70 ms at 50 pps",
+        "ct_echo_ratio": 0.87
+      },
+      "population": {
+        "hosts": 1,
+        "relayers": 1,
+        "share": null,
+        "note": "best case within isp, not a class of its own"
+      },
+      "localcluster": {
+        "delay": "uniform:14ms,26ms",
+        "rate_pps": 50
+      }
+    },
+    "dc-small": {
+      "description": "datacenter IP running 2-6 relayers",
+      "source": "ct-derived",
+      "confidence": "ranking",
+      "delay": {
+        "one_way_ms": {
+          "p1": 14.0,
+          "p50": 20.4,
+          "p75": 24.7,
+          "p95_max": 106.4,
+          "p99_max": 170.2
+        },
+        "note": "fiber-single delay reused: CT delay buckets start at 500 ms"
+      },
+      "loss": {
+        "rate": 0.2,
+        "mean_burst": null
+      },
+      "rate_pps": null,
+      "relayers_per_host": {
+        "min": 2,
+        "p50": 3.0,
+        "max": 5
+      },
+      "evidence": {
+        "ct_echo_ratio_p25_p50_p75": [
+          0.452,
+          0.696,
+          0.826
+        ],
+        "ct_echo_within_0_5s_p50": 0.169
+      },
+      "population": {
+        "hosts": 25,
+        "relayers": 78,
+        "share": 0.322
+      },
+      "localcluster": {
+        "delay": "uniform:14ms,26ms",
+        "loss": 0.2
+      }
+    },
+    "dc-single": {
+      "description": "datacenter IP running 1 relayer",
+      "source": "ct-derived",
+      "confidence": "ranking",
+      "delay": {
+        "one_way_ms": {
+          "p1": 14.0,
+          "p50": 20.4,
+          "p75": 24.7,
+          "p95_max": 106.4,
+          "p99_max": 170.2
+        },
+        "note": "fiber-single delay reused: CT delay buckets start at 500 ms"
+      },
+      "loss": {
+        "rate": 0.38,
+        "mean_burst": null
+      },
+      "rate_pps": null,
+      "relayers_per_host": {
+        "min": 1,
+        "p50": 1.0,
+        "max": 1
+      },
+      "evidence": {
+        "ct_echo_ratio_p25_p50_p75": [
+          0.475,
+          0.542,
+          0.811
+        ],
+        "ct_echo_within_0_5s_p50": 0.095,
+        "prober": "Hetzner: a pinned 1-hop session to amsterdam-02 never came up (cause unknown)"
+      },
+      "population": {
+        "hosts": 26,
+        "relayers": 26,
+        "share": 0.107
+      },
+      "localcluster": {
+        "delay": "uniform:14ms,26ms",
+        "loss": 0.38
+      }
+    },
+    "isp": {
+      "description": "fixed residential/business line (incl. fiber); Init7 fiber is the measured best case",
+      "source": "ct-derived",
+      "confidence": "ranking",
+      "delay": {
+        "one_way_ms": {
+          "p1": 14.0,
+          "p50": 20.4,
+          "p75": 24.7,
+          "p95_max": 106.4,
+          "p99_max": 170.2
+        },
+        "note": "fiber-single delay reused: CT delay buckets start at 500 ms"
+      },
+      "loss": {
+        "rate": 0.4,
+        "mean_burst": null
+      },
+      "rate_pps": null,
+      "relayers_per_host": {
+        "min": 1,
+        "p50": 1.5,
+        "max": 11
+      },
+      "evidence": {
+        "ct_echo_ratio_p25_p50_p75": [
+          0.254,
+          0.525,
+          0.702
+        ],
+        "ct_echo_within_0_5s_p50": 0.051,
+        "prober": "Init7 relay: 0 loss at <=20 pps, added p50 25 -> 70 ms at 50 pps"
+      },
+      "population": {
+        "hosts": 14,
+        "relayers": 34,
+        "share": 0.14
+      },
+      "localcluster": {
+        "delay": "uniform:14ms,26ms",
+        "loss": 0.4
+      }
+    },
+    "dc-shared": {
+      "description": "datacenter IP running 7-30 relayers (Hetzner/OVH); relayers share CPU and uplink",
+      "source": "ct-derived",
+      "confidence": "ranking",
+      "delay": {
+        "one_way_ms": {
+          "p1": 14.0,
+          "p50": 20.4,
+          "p75": 24.7,
+          "p95_max": 106.4,
+          "p99_max": 170.2
+        },
+        "note": "fiber-single delay reused: CT delay buckets start at 500 ms"
+      },
+      "loss": {
+        "rate": 0.72,
+        "mean_burst": null
+      },
+      "rate_pps": null,
+      "relayers_per_host": {
+        "min": 7,
+        "p50": 12.0,
+        "max": 30
+      },
+      "evidence": {
+        "ct_echo_ratio_p25_p50_p75": [
+          0.164,
+          0.239,
+          0.352
+        ],
+        "ct_echo_within_0_5s_p50": 0.139,
+        "prober": "OVH 30-relayer host: a pinned 1-hop session to amsterdam-02 never came up (cause unknown)"
+      },
+      "population": {
+        "hosts": 6,
+        "relayers": 101,
+        "share": 0.417
+      },
+      "localcluster_note": "all dc-shared nodes share one host; its 50 pps budget is assumed equal to the measured fiber-single knee",
+      "localcluster": {
+        "delay": "uniform:14ms,26ms",
+        "loss": 0.72,
+        "rate_pps": 50,
+        "host": "dc-shared"
+      }
+    },
+    "radio": {
+      "description": "Starlink and fixed wireless; alive 490-690 of 720 h but lossy and slow",
+      "source": "ct-derived",
+      "confidence": "ranking",
+      "delay": {
+        "one_way_ms": {
+          "p1": 14.0,
+          "p50": 20.4,
+          "p75": 24.7,
+          "p95_max": 106.4,
+          "p99_max": 170.2
+        },
+        "note": "fiber-single delay reused: CT delay buckets start at 500 ms"
+      },
+      "loss": {
+        "rate": 0.96,
+        "mean_burst": null
+      },
+      "rate_pps": null,
+      "relayers_per_host": {
+        "min": 1,
+        "p50": 1.0,
+        "max": 1
+      },
+      "evidence": {
+        "ct_echo_ratio_p25_p50_p75": [
+          0.038,
+          0.039,
+          0.044
+        ],
+        "ct_echo_within_0_5s_p50": 0.0,
+        "prober": "Starlink and Everywhere Wireless: a pinned 1-hop session to amsterdam-02 never came up (cause unknown)"
+      },
+      "population": {
+        "hosts": 3,
+        "relayers": 3,
+        "share": 0.012
+      },
+      "localcluster": {
+        "delay": "uniform:14ms,26ms",
+        "loss": 0.96
+      }
+    }
+  },
+  "mixes": {
+    "production": {
+      "description": "share of production relayers per class",
+      "weights": {
+        "dc-shared": 0.417,
+        "dc-small": 0.322,
+        "isp": 0.14,
+        "dc-single": 0.107,
+        "radio": 0.012
+      }
+    },
+    "best": {
+      "description": "every relay like the best production host",
+      "weights": {
+        "fiber-single": 1.0
+      }
+    }
+  },
+  "known_gaps": [
+    "only fiber-single is measured; other classes are CT-derived (ranking-grade)",
+    "every class reuses the fiber-single delay; real delay differences between classes are unknown",
+    "pinned 1-hop sessions through Hetzner, OVH (30-relayer host), Starlink and Everywhere Wireless never came up (cause unknown)",
+    "the cover-traffic loss counts slow as lost; applied literally (up to 0.96) it is harsher than raw packet loss",
+    "localcluster drops QUIC datagrams, so QUIC retransmits may turn part of the loss into delay",
+    "every profile shares one delay spec, so in localcluster the profiles differ by loss, rate and shared host only"
+  ]
+}
