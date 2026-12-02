@@ -1,57 +1,50 @@
 {
-  "schema": "hopr-relayer-profiles/v2",
+  "schema": "hopr-relayer-profiles/v3",
   "about": {
     "network": "piz-palu-prod",
     "measured": "2026-12-01",
     "sources": {
       "ct": "30 days of ct-app echo metrics, 242 relayers on 74 hosts, classified by ASN and relayers per IP",
       "prober": "edgli entry -> one pinned relay -> GVPN exit amsterdam-02 -> back on 0-hop SURBs, from one home vantage point",
-      "ct_load": "the same CT data, per host and hour: each host compared with itself within a day, busy hours vs quiet hours, each normalised by the network echo of that hour"
+      "ct_load": "the same CT data read as a load test: each CT burst is 10 s at 30 Mbit/s relayed (~2.6 kpps) per relayer, and since 2026-11-04 all relayers on one IP are burst at once (k x 30 Mbit/s per host)"
     },
-    "method": "relay delay = relay RTT - direct RTT (the return path skips the relay); class loss = 1 - class CT echo p50 / 0.87 (Init7, the measured relay)"
+    "method": "relay delay = relay RTT - direct RTT (the return path skips the relay); host capacity = CT echo x offered burst load at the host's usual burst size (goodput ceiling of relayed packets)"
   },
   "semantics": {
     "delay.one_way_ms": "delay a relay adds to each packet it forwards; p95_max/p99_max are upper bounds",
-    "loss.rate": "share of forwarded packets not delivered in time (CT counts slow as lost)",
-    "loss.mean_burst": "mean consecutive losses; null = unknown (treat as independent)",
-    "relayers_per_host": "co-location: relayers on one IP share CPU and uplink",
-    "confidence": "measured = prober on production; ranking = CT-derived, order is reliable, absolute values are not",
+    "capacity.host_cap_mbit_p25_p50_p75": "goodput ceiling of one host (all its relayers together) in relayed Mbit/s; hosts never saturated by CT count at their offered load, so these are lower bounds for them",
+    "capacity.host_cap_pps": "the p50 ceiling as relayed packets/s (1452 B packets); one relayed packet is about one inbound datagram at the relay",
+    "capacity.per_relayer_pps_when_all_busy": "host_cap_pps / relayers_per_host.p50",
+    "capacity.when_saturated": "CT echo delay of saturated hosts: overload shows as seconds of queueing first, then loss",
+    "idle_loss": "share lost while the relay is under its cap",
+    "relayers_per_host": "co-location: relayers on one IP share one capacity",
+    "confidence": "measured = prober on production; ct = derived from CT burst echoes, per-host values are solid, class values are medians over mixed hosts",
     "population": "hosts and relayers of the class on production; class rows add up to network.relayers / network.hosts",
-    "localcluster": "the profile as a hoprd-localcluster per_node entry: delay spec, loss share, and overload (extra delay / loss while the node takes more than above_pps datagrams/s)",
-    "load.knee_pps": "inbound packet rate above which the relay adds more delay or loss; null = not reached in any data",
-    "load.ct_flat_up_to_pps": "p99 of the hourly CT load per relayer and per host; in this range busy hours echo like quiet ones, so the knee is above it",
-    "load.ct_busy_over_quiet_echo_p50": "CT echo of a host's busy hours over its quiet hours, same day; 1.0 = no load effect",
-    "overloads": "load-triggered degradations to add to any profile: a relay that is fine idle and turns bad under traffic"
+    "localcluster": "the profile as a hoprd-localcluster per_node entry: delay, rate_pps (the host cap), backlog (queue depth before tail-drop) and host (nodes naming one host share its cap)"
   },
   "usage": {
-    "requires": "hoprd-localcluster with per_node loss / overload (hoprd branch feat/localcluster-loss-rate)",
+    "requires": "hoprd-localcluster with per_node rate_pps / backlog / host (hoprd branch feat/localcluster-loss-rate)",
     "latency_yaml": "default: links.entry-exit.localcluster; per_node.<node index>: profiles.<name>.localcluster",
-    "degrade_under_load": "set per_node.<node index>.overload to overloads.<name>.localcluster (replaces a profile's own overload)",
+    "co_location": "nodes using a profile with a host key share one cap; give each node its own host name to model separate machines",
     "example": {
       "default": "uniform:12ms,30ms",
       "per_node": {
         "1": {
           "delay": "uniform:14ms,26ms",
-          "loss": 0.72
+          "rate_pps": 5800,
+          "backlog": "5s",
+          "host": "dc-shared"
         },
         "2": {
-          "delay": "uniform:14ms,26ms",
-          "overload": {
-            "above_pps": 20,
-            "delay": "normal:50ms,150ms"
-          }
+          "delay": "uniform:14ms,26ms"
         },
         "3": {
           "delay": "uniform:14ms,26ms",
-          "loss": 0.4,
-          "overload": {
-            "above_pps": 20,
-            "delay": "uniform:500ms,5s",
-            "loss": 0.79
-          }
+          "rate_pps": 1500,
+          "backlog": "5s"
         }
       },
-      "note": "node 1 dc-shared, node 2 fiber-single, node 3 isp that collapses once traffic goes through it"
+      "note": "node 1 dc-shared, node 2 fiber-single (no cap seen), node 3 dc-single"
     }
   },
   "network": {
@@ -85,17 +78,7 @@
         "share": 0.21
       }
     },
-    "multi_day_bad_regimes": {
-      "hosts": 15,
-      "of_hosts": 74,
-      "by_class": {
-        "dc-small": 5,
-        "dc-shared": 2,
-        "isp": 5,
-        "dc-single": 3
-      },
-      "note": "hosts that spend >= 3 days with echo at most half their best (relative to the network); not tied to CT load. Profiles give the 30-day median."
-    }
+    "concurrency_shifts": "what looked like multi-day bad regimes are changes in how many co-located relayers CT bursts at once: OVH 12-relayer host echoes 0.19 with 12 together and 1.00 with 2; Telia 1.00 with 1-3, 0.55 with 7"
   },
   "links": {
     "entry-exit": {
@@ -124,24 +107,21 @@
           "p99_max": 170.2
         }
       },
-      "loss": {
-        "rate": 0.0,
-        "upper_bound": 0.005,
-        "mean_burst": 1.0
+      "capacity": {
+        "host_cap_mbit_p25_p50_p75": null,
+        "host_cap_pps": null,
+        "at_least_mbit": 30,
+        "note": "CT bursts of 30 Mbit/s (~2.6 kpps) echo 1.00 with 91 % within 0.5 s: no cap reached"
       },
-      "load": {
-        "knee_pps": 20,
-        "above_knee": "at 50 pps the added delay p25/p50/p75 is 28/70/228 ms (25/25/24 at 20 pps); loss 1 of 1000",
-        "note": "the knee may be ticket creation on our entry, not the relay"
-      },
+      "idle_loss": 0.0,
       "relayers_per_host": {
         "min": 1,
         "p50": 1,
         "max": 1
       },
       "evidence": {
-        "prober": "0 of 600 lost at <=20 pps, 1 of 1000 at 50 pps; added p50 25 ms at 20 pps, 70 ms at 50 pps",
-        "ct_echo_ratio": 0.87
+        "prober": "0 of 600 lost at <=20 pps; added p50 25 ms. The prober's 20-50 pps knee is our edgli entry, not the relay",
+        "ct": "echo 1.00 at 30 Mbit/s, 91 % within 0.5 s"
       },
       "population": {
         "hosts": 1,
@@ -150,18 +130,13 @@
         "note": "best case within isp, not a class of its own"
       },
       "localcluster": {
-        "delay": "uniform:14ms,26ms",
-        "overload": {
-          "above_pps": 20,
-          "delay": "normal:50ms,150ms"
-        }
-      },
-      "localcluster_note": "overload delay normal:50ms,150ms clamps at 0: +0/+50/+151 ms at p25/p50/p75, close to the measured +6/+45/+204 ms over the 20 pps level"
+        "delay": "uniform:14ms,26ms"
+      }
     },
     "dc-small": {
       "description": "datacenter IP running 2-6 relayers",
       "source": "ct-derived",
-      "confidence": "ranking",
+      "confidence": "ct",
       "delay": {
         "one_way_ms": {
           "p1": 14.0,
@@ -172,30 +147,29 @@
         },
         "note": "fiber-single delay reused: CT delay buckets start at 500 ms"
       },
-      "loss": {
-        "rate": 0.2,
-        "mean_burst": null
+      "capacity": {
+        "host_cap_mbit_p25_p50_p75": [
+          37,
+          63,
+          82
+        ],
+        "host_cap_pps": 5200,
+        "per_relayer_pps_when_all_busy": 1733,
+        "hosts_saturated_by_ct": "13 of 24",
+        "ct_offered_mbit_p50": 90,
+        "when_saturated": {
+          "echo_within_0_5s_p50": 0.04,
+          "echo_over_5s_p50": 0.48
+        }
       },
-      "load": {
-        "knee_pps": null,
-        "ct_flat_up_to_pps": {
-          "per_relayer": 21.7,
-          "per_host": 86.8
-        },
-        "ct_busy_over_quiet_echo_p50": 1.03
-      },
+      "idle_loss": 0.0,
       "relayers_per_host": {
         "min": 2,
         "p50": 3.0,
         "max": 5
       },
       "evidence": {
-        "ct_echo_ratio_p25_p50_p75": [
-          0.452,
-          0.696,
-          0.826
-        ],
-        "ct_echo_within_0_5s_p50": 0.169
+        "ct": "2-3 relayer Hetzner hosts carry 90 Mbit/s cleanly; 4-5 relayer hosts (Nexeon, M247, WII) cap at 33-47 Mbit/s"
       },
       "population": {
         "hosts": 25,
@@ -204,13 +178,15 @@
       },
       "localcluster": {
         "delay": "uniform:14ms,26ms",
-        "loss": 0.2
+        "rate_pps": 5200,
+        "backlog": "5s",
+        "host": "dc-small"
       }
     },
     "dc-single": {
       "description": "datacenter IP running 1 relayer",
       "source": "ct-derived",
-      "confidence": "ranking",
+      "confidence": "ct",
       "delay": {
         "one_way_ms": {
           "p1": 14.0,
@@ -221,31 +197,30 @@
         },
         "note": "fiber-single delay reused: CT delay buckets start at 500 ms"
       },
-      "loss": {
-        "rate": 0.38,
-        "mean_burst": null
+      "capacity": {
+        "host_cap_mbit_p25_p50_p75": [
+          15,
+          17,
+          30
+        ],
+        "host_cap_pps": 1500,
+        "per_relayer_pps_when_all_busy": 1500,
+        "hosts_saturated_by_ct": "16 of 25",
+        "ct_offered_mbit_p50": 30,
+        "when_saturated": {
+          "echo_within_0_5s_p50": 0.05,
+          "echo_over_5s_p50": 0.5
+        }
       },
-      "load": {
-        "knee_pps": null,
-        "ct_flat_up_to_pps": {
-          "per_relayer": 21.7,
-          "per_host": 21.7
-        },
-        "ct_busy_over_quiet_echo_p50": 1.07
-      },
+      "idle_loss": 0.0,
       "relayers_per_host": {
         "min": 1,
         "p50": 1.0,
         "max": 1
       },
       "evidence": {
-        "ct_echo_ratio_p25_p50_p75": [
-          0.475,
-          0.542,
-          0.811
-        ],
-        "ct_echo_within_0_5s_p50": 0.095,
-        "prober": "Hetzner: a pinned 1-hop session to amsterdam-02 never came up (cause unknown)"
+        "prober": "Hetzner: a pinned 1-hop session to amsterdam-02 never came up (cause unknown)",
+        "ct": "9 of 25 carry 30 Mbit/s cleanly; a cluster of small Hetzner VMs caps at 15-17 Mbit/s (~1.3-1.5 kpps, likely CPU)"
       },
       "population": {
         "hosts": 26,
@@ -254,13 +229,14 @@
       },
       "localcluster": {
         "delay": "uniform:14ms,26ms",
-        "loss": 0.38
+        "rate_pps": 1500,
+        "backlog": "5s"
       }
     },
     "isp": {
       "description": "fixed residential/business line (incl. fiber); Init7 fiber is the measured best case",
       "source": "ct-derived",
-      "confidence": "ranking",
+      "confidence": "ct",
       "delay": {
         "one_way_ms": {
           "p1": 14.0,
@@ -271,31 +247,30 @@
         },
         "note": "fiber-single delay reused: CT delay buckets start at 500 ms"
       },
-      "loss": {
-        "rate": 0.4,
-        "mean_burst": null
+      "capacity": {
+        "host_cap_mbit_p25_p50_p75": [
+          4,
+          23,
+          60
+        ],
+        "host_cap_pps": 1800,
+        "per_relayer_pps_when_all_busy": 1200,
+        "hosts_saturated_by_ct": "9 of 12",
+        "ct_offered_mbit_p50": 30,
+        "when_saturated": {
+          "echo_within_0_5s_p50": 0.03,
+          "echo_over_5s_p50": 0.46
+        }
       },
-      "load": {
-        "knee_pps": null,
-        "ct_flat_up_to_pps": {
-          "per_relayer": 21.7,
-          "per_host": 101.3
-        },
-        "ct_busy_over_quiet_echo_p50": 1.06
-      },
+      "idle_loss": 0.0,
       "relayers_per_host": {
         "min": 1,
         "p50": 1.5,
         "max": 11
       },
       "evidence": {
-        "ct_echo_ratio_p25_p50_p75": [
-          0.254,
-          0.525,
-          0.702
-        ],
-        "ct_echo_within_0_5s_p50": 0.051,
-        "prober": "Init7 relay: 0 loss at <=20 pps, added p50 25 -> 70 ms at 50 pps"
+        "prober": "Init7 relay: 0 loss at <=20 pps, added p50 25 -> 70 ms at 50 pps",
+        "ct": "Init7 and two others carry 30 Mbit/s cleanly; Telia (11 relayers) caps near 110 Mbit/s; most single lines cap at 4-23"
       },
       "population": {
         "hosts": 14,
@@ -304,13 +279,14 @@
       },
       "localcluster": {
         "delay": "uniform:14ms,26ms",
-        "loss": 0.4
+        "rate_pps": 1800,
+        "backlog": "5s"
       }
     },
     "dc-shared": {
-      "description": "datacenter IP running 7-30 relayers (Hetzner/OVH); relayers share CPU and uplink",
+      "description": "datacenter IP running 7-30 relayers (Hetzner/OVH); all its relayers share one capacity",
       "source": "ct-derived",
-      "confidence": "ranking",
+      "confidence": "ct",
       "delay": {
         "one_way_ms": {
           "p1": 14.0,
@@ -321,32 +297,30 @@
         },
         "note": "fiber-single delay reused: CT delay buckets start at 500 ms"
       },
-      "loss": {
-        "rate": 0.72,
-        "mean_burst": null
+      "capacity": {
+        "host_cap_mbit_p25_p50_p75": [
+          63,
+          67,
+          83
+        ],
+        "host_cap_pps": 5800,
+        "per_relayer_pps_when_all_busy": 483,
+        "hosts_saturated_by_ct": "5 of 5",
+        "ct_offered_mbit_p50": 360,
+        "when_saturated": {
+          "echo_within_0_5s_p50": 0.03,
+          "echo_over_5s_p50": 0.57
+        }
       },
-      "load": {
-        "knee_pps": null,
-        "ct_flat_up_to_pps": {
-          "per_relayer": 21.7,
-          "per_host": 542.6
-        },
-        "ct_busy_over_quiet_echo_p50": 1.08,
-        "note": "CT alone pushes up to 543 pps through one host with unchanged echo, so the old 50 pps shared budget is dropped; co-location shows as steady loss, not as a load knee"
-      },
+      "idle_loss": 0.0,
       "relayers_per_host": {
         "min": 7,
         "p50": 12.0,
         "max": 30
       },
       "evidence": {
-        "ct_echo_ratio_p25_p50_p75": [
-          0.164,
-          0.239,
-          0.352
-        ],
-        "ct_echo_within_0_5s_p50": 0.139,
-        "prober": "OVH 30-relayer host: a pinned 1-hop session to amsterdam-02 never came up (cause unknown)"
+        "prober": "OVH 30-relayer host: a pinned 1-hop session to amsterdam-02 never came up (cause unknown)",
+        "ct": "same hosts before / after 2026-11-04 (relayers burst apart, then together): echo 0.92 -> 0.28, within 0.5 s 0.67 -> 0.09; Hetzner 30-relayer host delivers 340 Mbit/s, OVH 30-relayer host 63"
       },
       "population": {
         "hosts": 6,
@@ -355,13 +329,15 @@
       },
       "localcluster": {
         "delay": "uniform:14ms,26ms",
-        "loss": 0.72
+        "rate_pps": 5800,
+        "backlog": "5s",
+        "host": "dc-shared"
       }
     },
     "radio": {
-      "description": "Starlink and fixed wireless; alive 490-690 of 720 h but lossy and slow",
+      "description": "Starlink and fixed wireless; alive 490-690 of 720 h, capacity about 1 Mbit/s",
       "source": "ct-derived",
-      "confidence": "ranking",
+      "confidence": "ct",
       "delay": {
         "one_way_ms": {
           "p1": 14.0,
@@ -372,27 +348,30 @@
         },
         "note": "fiber-single delay reused: CT delay buckets start at 500 ms"
       },
-      "loss": {
-        "rate": 0.96,
-        "mean_burst": null
+      "capacity": {
+        "host_cap_mbit_p25_p50_p75": [
+          1,
+          1,
+          1
+        ],
+        "host_cap_pps": 90,
+        "per_relayer_pps_when_all_busy": 90,
+        "hosts_saturated_by_ct": "3 of 3",
+        "ct_offered_mbit_p50": 30,
+        "when_saturated": {
+          "echo_within_0_5s_p50": 0.0,
+          "echo_over_5s_p50": 0.7
+        }
       },
-      "load": {
-        "knee_pps": null,
-        "note": "too few hosts (3) for a load comparison"
-      },
+      "idle_loss": 0.0,
       "relayers_per_host": {
         "min": 1,
         "p50": 1.0,
         "max": 1
       },
       "evidence": {
-        "ct_echo_ratio_p25_p50_p75": [
-          0.038,
-          0.039,
-          0.044
-        ],
-        "ct_echo_within_0_5s_p50": 0.0,
-        "prober": "Starlink and Everywhere Wireless: a pinned 1-hop session to amsterdam-02 never came up (cause unknown)"
+        "prober": "Starlink and Everywhere Wireless: a pinned 1-hop session to amsterdam-02 never came up (cause unknown)",
+        "ct": "Starlink x2 and Everywhere Wireless: echo 0.04-0.05 at 30 Mbit/s, 70 % of echoes over 5 s"
       },
       "population": {
         "hosts": 3,
@@ -401,28 +380,8 @@
       },
       "localcluster": {
         "delay": "uniform:14ms,26ms",
-        "loss": 0.96
-      }
-    }
-  },
-  "overloads": {
-    "fiber-knee": {
-      "description": "mild: the measured Init7 knee, delay grows above 20 pps",
-      "source": "measured",
-      "confidence": "measured",
-      "localcluster": {
-        "above_pps": 20,
-        "delay": "normal:50ms,150ms"
-      }
-    },
-    "collapse": {
-      "description": "severe: echo falls from 0.97 to 0.20 and most echoes take over 5 s",
-      "source": "worst multi-day bad regime on production: OVH 12-relayer host, echo 0.97 -> 0.20, echoes within 0.5 s 0.78 -> 0.04, over 5 s 0.03 -> 0.61",
-      "confidence": "severity from CT; the load trigger is a test choice, CT shows no load trigger",
-      "localcluster": {
-        "above_pps": 20,
-        "delay": "uniform:500ms,5s",
-        "loss": 0.79
+        "rate_pps": 90,
+        "backlog": "5s"
       }
     }
   },
@@ -445,14 +404,14 @@
     }
   },
   "known_gaps": [
-    "only fiber-single is measured; other classes are CT-derived (ranking-grade)",
+    "only fiber-single is measured by the prober; capacities come from CT burst echoes",
+    "most hosts were seen at one load level (their CT burst size); class caps mix saturated hosts with unsaturated ones counted at their offered load",
     "every class reuses the fiber-single delay; real delay differences between classes are unknown",
-    "pinned 1-hop sessions through Hetzner, OVH (30-relayer host), Starlink and Everywhere Wireless never came up (cause unknown)",
-    "the cover-traffic loss counts slow as lost; applied literally (up to 0.96) it is harsher than raw packet loss",
-    "localcluster drops QUIC datagrams, so QUIC retransmits may turn part of the loss into delay",
-    "every profile shares one delay spec, so in localcluster the profiles differ by loss and overload only",
-    "CT never pushes one relayer past ~22 pps; within that range busy hours echo like quiet ones, so knees of the CT classes are unknown",
-    "the fiber-single knee (20-50 pps) may come from ticket creation on our entry, not from the relay",
-    "15 of 74 hosts had multi-day bad regimes unrelated to load; profiles give the 30-day median"
+    "queue depth of saturated relays is only known to be >= 5 s (CT stops listening 15 s after a burst starts); backlog 5s is that lower bound",
+    "rate_pps counts every inbound datagram; HOPR acks are batched, so a relayed packet is about one datagram, but QUIC control adds a little",
+    "localcluster tail-drops QUIC datagrams, so QUIC retransmits may turn part of the drops into delay",
+    "the prober's 20-50 pps knee comes from our edgli entry: CT shows the same Init7 relay carrying 2.6 kpps cleanly",
+    "radio: one load level, so a low cap and a lossy link cannot be told apart; modelled as a cap",
+    "pinned 1-hop sessions through Hetzner, OVH (30-relayer host), Starlink and Everywhere Wireless never came up (cause unknown)"
   ]
 }
