@@ -114,8 +114,9 @@ locked_hoprlib_rev() { # repo ref
 # The nightly's cross-version legs (#115) pair main with what runs in the field.
 # The release list also carries v4 tags.
 latest_hoprd_release() {
-  gh api repos/hoprnet/hoprd/releases \
-    --jq '[.[] | select((.tag_name | startswith("v5.")) and (.prerelease | not))][0].tag_name // empty' 2>/dev/null
+  gh api --paginate repos/hoprnet/hoprd/releases \
+    --jq '.[] | select((.tag_name | startswith("v5.")) and (.prerelease | not) and (.draft | not)) | .tag_name' 2>/dev/null |
+    sed -n 1p
 }
 
 # Prints `<tag> <edgli sha>`. gnosis_vpn-client pins edgli by branch, so only its lock names the rev.

@@ -182,7 +182,8 @@ dedicated self-hosted runners. It is triggered by:
 - this repo's merge queue, and PRs carrying a `run-integration*` label;
 - a nightly run at 02:00 UTC;
 - manual runs: `gh workflow run integration.yaml -f tier=nightly -f project=hoprd -f rev=<sha>`.
-  Add `-f compat=old-node` or `-f compat=old-edge` to run every job as that cross-version leg.
+  Add `-f compat=old-edge` to run every job as that cross-version leg. `old-node` picks the hoprd
+  ref itself, so it takes no `project=hoprd`: `gh workflow run integration.yaml -f tier=nightly -f compat=old-node`.
 
 Each trigger runs one job per tier, side by side when runners are free. The `nightly` tier is two
 jobs, shards `a` and `b` (`SHARD`, see `run_tier` in `scripts/integration/lib.sh`), on two runners:
