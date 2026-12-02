@@ -1,11 +1,12 @@
 {
-  "schema": "hopr-relayer-profiles/v1",
+  "schema": "hopr-relayer-profiles/v2",
   "about": {
     "network": "piz-palu-prod",
     "measured": "2026-12-01",
     "sources": {
       "ct": "30 days of ct-app echo metrics, 242 relayers on 74 hosts, classified by ASN and relayers per IP",
-      "prober": "edgli entry -> one pinned relay -> GVPN exit amsterdam-02 -> back on 0-hop SURBs, from one home vantage point"
+      "prober": "edgli entry -> one pinned relay -> GVPN exit amsterdam-02 -> back on 0-hop SURBs, from one home vantage point",
+      "ct_load": "the same CT data, per host and hour: each host compared with itself within a day, busy hours vs quiet hours, each normalised by the network echo of that hour"
     },
     "method": "relay delay = relay RTT - direct RTT (the return path skips the relay); class loss = 1 - class CT echo p50 / 0.87 (Init7, the measured relay)"
   },
@@ -13,35 +14,44 @@
     "delay.one_way_ms": "delay a relay adds to each packet it forwards; p95_max/p99_max are upper bounds",
     "loss.rate": "share of forwarded packets not delivered in time (CT counts slow as lost)",
     "loss.mean_burst": "mean consecutive losses; null = unknown (treat as independent)",
-    "rate_pps": "packet rate where the added delay starts to grow; null = unknown",
     "relayers_per_host": "co-location: relayers on one IP share CPU and uplink",
     "confidence": "measured = prober on production; ranking = CT-derived, order is reliable, absolute values are not",
     "population": "hosts and relayers of the class on production; class rows add up to network.relayers / network.hosts",
-    "localcluster": "the profile as a hoprd-localcluster per_node entry: delay spec, loss share, rate_pps (datagrams/s) and shared host"
+    "localcluster": "the profile as a hoprd-localcluster per_node entry: delay spec, loss share, and overload (extra delay / loss while the node takes more than above_pps datagrams/s)",
+    "load.knee_pps": "inbound packet rate above which the relay adds more delay or loss; null = not reached in any data",
+    "load.ct_flat_up_to_pps": "p99 of the hourly CT load per relayer and per host; in this range busy hours echo like quiet ones, so the knee is above it",
+    "load.ct_busy_over_quiet_echo_p50": "CT echo of a host's busy hours over its quiet hours, same day; 1.0 = no load effect",
+    "overloads": "load-triggered degradations to add to any profile: a relay that is fine idle and turns bad under traffic"
   },
   "usage": {
-    "requires": "hoprd-localcluster with per_node loss / rate_pps / host (hoprd branch feat/localcluster-loss-rate)",
+    "requires": "hoprd-localcluster with per_node loss / overload (hoprd branch feat/localcluster-loss-rate)",
     "latency_yaml": "default: links.entry-exit.localcluster; per_node.<node index>: profiles.<name>.localcluster",
+    "degrade_under_load": "set per_node.<node index>.overload to overloads.<name>.localcluster (replaces a profile's own overload)",
     "example": {
       "default": "uniform:12ms,30ms",
       "per_node": {
         "1": {
           "delay": "uniform:14ms,26ms",
-          "loss": 0.72,
-          "rate_pps": 50,
-          "host": "dc-shared"
+          "loss": 0.72
         },
         "2": {
           "delay": "uniform:14ms,26ms",
-          "loss": 0.72,
-          "rate_pps": 50,
-          "host": "dc-shared"
+          "overload": {
+            "above_pps": 20,
+            "delay": "normal:50ms,150ms"
+          }
         },
         "3": {
           "delay": "uniform:14ms,26ms",
-          "loss": 0.4
+          "loss": 0.4,
+          "overload": {
+            "above_pps": 20,
+            "delay": "uniform:500ms,5s",
+            "loss": 0.79
+          }
         }
-      }
+      },
+      "note": "node 1 dc-shared, node 2 fiber-single, node 3 isp that collapses once traffic goes through it"
     }
   },
   "network": {
@@ -74,6 +84,17 @@
         "relayers": 51,
         "share": 0.21
       }
+    },
+    "multi_day_bad_regimes": {
+      "hosts": 15,
+      "of_hosts": 74,
+      "by_class": {
+        "dc-small": 5,
+        "dc-shared": 2,
+        "isp": 5,
+        "dc-single": 3
+      },
+      "note": "hosts that spend >= 3 days with echo at most half their best (relative to the network); not tied to CT load. Profiles give the 30-day median."
     }
   },
   "links": {
@@ -108,7 +129,11 @@
         "upper_bound": 0.005,
         "mean_burst": 1.0
       },
-      "rate_pps": 50,
+      "load": {
+        "knee_pps": 20,
+        "above_knee": "at 50 pps the added delay p25/p50/p75 is 28/70/228 ms (25/25/24 at 20 pps); loss 1 of 1000",
+        "note": "the knee may be ticket creation on our entry, not the relay"
+      },
       "relayers_per_host": {
         "min": 1,
         "p50": 1,
@@ -126,8 +151,12 @@
       },
       "localcluster": {
         "delay": "uniform:14ms,26ms",
-        "rate_pps": 50
-      }
+        "overload": {
+          "above_pps": 20,
+          "delay": "normal:50ms,150ms"
+        }
+      },
+      "localcluster_note": "overload delay normal:50ms,150ms clamps at 0: +0/+50/+151 ms at p25/p50/p75, close to the measured +6/+45/+204 ms over the 20 pps level"
     },
     "dc-small": {
       "description": "datacenter IP running 2-6 relayers",
@@ -147,7 +176,14 @@
         "rate": 0.2,
         "mean_burst": null
       },
-      "rate_pps": null,
+      "load": {
+        "knee_pps": null,
+        "ct_flat_up_to_pps": {
+          "per_relayer": 21.7,
+          "per_host": 86.8
+        },
+        "ct_busy_over_quiet_echo_p50": 1.03
+      },
       "relayers_per_host": {
         "min": 2,
         "p50": 3.0,
@@ -189,7 +225,14 @@
         "rate": 0.38,
         "mean_burst": null
       },
-      "rate_pps": null,
+      "load": {
+        "knee_pps": null,
+        "ct_flat_up_to_pps": {
+          "per_relayer": 21.7,
+          "per_host": 21.7
+        },
+        "ct_busy_over_quiet_echo_p50": 1.07
+      },
       "relayers_per_host": {
         "min": 1,
         "p50": 1.0,
@@ -232,7 +275,14 @@
         "rate": 0.4,
         "mean_burst": null
       },
-      "rate_pps": null,
+      "load": {
+        "knee_pps": null,
+        "ct_flat_up_to_pps": {
+          "per_relayer": 21.7,
+          "per_host": 101.3
+        },
+        "ct_busy_over_quiet_echo_p50": 1.06
+      },
       "relayers_per_host": {
         "min": 1,
         "p50": 1.5,
@@ -275,7 +325,15 @@
         "rate": 0.72,
         "mean_burst": null
       },
-      "rate_pps": null,
+      "load": {
+        "knee_pps": null,
+        "ct_flat_up_to_pps": {
+          "per_relayer": 21.7,
+          "per_host": 542.6
+        },
+        "ct_busy_over_quiet_echo_p50": 1.08,
+        "note": "CT alone pushes up to 543 pps through one host with unchanged echo, so the old 50 pps shared budget is dropped; co-location shows as steady loss, not as a load knee"
+      },
       "relayers_per_host": {
         "min": 7,
         "p50": 12.0,
@@ -295,12 +353,9 @@
         "relayers": 101,
         "share": 0.417
       },
-      "localcluster_note": "all dc-shared nodes share one host; its 50 pps budget is assumed equal to the measured fiber-single knee",
       "localcluster": {
         "delay": "uniform:14ms,26ms",
-        "loss": 0.72,
-        "rate_pps": 50,
-        "host": "dc-shared"
+        "loss": 0.72
       }
     },
     "radio": {
@@ -321,7 +376,10 @@
         "rate": 0.96,
         "mean_burst": null
       },
-      "rate_pps": null,
+      "load": {
+        "knee_pps": null,
+        "note": "too few hosts (3) for a load comparison"
+      },
       "relayers_per_host": {
         "min": 1,
         "p50": 1.0,
@@ -344,6 +402,27 @@
       "localcluster": {
         "delay": "uniform:14ms,26ms",
         "loss": 0.96
+      }
+    }
+  },
+  "overloads": {
+    "fiber-knee": {
+      "description": "mild: the measured Init7 knee, delay grows above 20 pps",
+      "source": "measured",
+      "confidence": "measured",
+      "localcluster": {
+        "above_pps": 20,
+        "delay": "normal:50ms,150ms"
+      }
+    },
+    "collapse": {
+      "description": "severe: echo falls from 0.97 to 0.20 and most echoes take over 5 s",
+      "source": "worst multi-day bad regime on production: OVH 12-relayer host, echo 0.97 -> 0.20, echoes within 0.5 s 0.78 -> 0.04, over 5 s 0.03 -> 0.61",
+      "confidence": "severity from CT; the load trigger is a test choice, CT shows no load trigger",
+      "localcluster": {
+        "above_pps": 20,
+        "delay": "uniform:500ms,5s",
+        "loss": 0.79
       }
     }
   },
@@ -371,6 +450,9 @@
     "pinned 1-hop sessions through Hetzner, OVH (30-relayer host), Starlink and Everywhere Wireless never came up (cause unknown)",
     "the cover-traffic loss counts slow as lost; applied literally (up to 0.96) it is harsher than raw packet loss",
     "localcluster drops QUIC datagrams, so QUIC retransmits may turn part of the loss into delay",
-    "every profile shares one delay spec, so in localcluster the profiles differ by loss, rate and shared host only"
+    "every profile shares one delay spec, so in localcluster the profiles differ by loss and overload only",
+    "CT never pushes one relayer past ~22 pps; within that range busy hours echo like quiet ones, so knees of the CT classes are unknown",
+    "the fiber-single knee (20-50 pps) may come from ticket creation on our entry, not from the relay",
+    "15 of 74 hosts had multi-day bad regimes unrelated to load; profiles give the 30-day median"
   ]
 }
