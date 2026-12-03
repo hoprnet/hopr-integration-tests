@@ -160,6 +160,9 @@ pub struct IntegrationEnv {
     edgli: Edgli,
     _reactor: futures::future::AbortHandle,
     targets: Targets,
+    /// How long the entry needed after boot to measure a 1-hop route to the exit, including the
+    /// 5 s hold of the route-settle wait; zero on Rotsee, which does not wait.
+    pub route_wait: Duration,
     /// The binary-wide cluster; `None` for Rotsee (no local process).
     _cluster: Option<&'static ClusterHandle>,
 }
@@ -224,7 +227,7 @@ impl IntegrationEnv {
 
         let (dest_zero_hop, dest_one_hop) = select_session_targets(&edgli).await?;
         let dest_one_hop = exit.unwrap_or(dest_one_hop);
-        await_edgli_route_settled(&edgli, dest_one_hop).await?;
+        let route_wait = await_edgli_route_settled(&edgli, dest_one_hop).await?;
 
         Ok(Self {
             edgli,
@@ -233,6 +236,7 @@ impl IntegrationEnv {
                 dest_zero_hop,
                 dest_one_hop,
             },
+            route_wait,
             _cluster: Some(cluster),
         })
     }
@@ -274,7 +278,7 @@ impl IntegrationEnv {
         .await?;
 
         let (dest_zero_hop, dest_one_hop) = select_session_targets(&edgli).await?;
-        await_edgli_route_settled(&edgli, dest_one_hop).await?;
+        let route_wait = await_edgli_route_settled(&edgli, dest_one_hop).await?;
 
         Ok(Self {
             edgli,
@@ -283,6 +287,7 @@ impl IntegrationEnv {
                 dest_zero_hop,
                 dest_one_hop,
             },
+            route_wait,
             _cluster: Some(cluster),
         })
     }
@@ -323,6 +328,7 @@ impl IntegrationEnv {
             edgli,
             _reactor: reactor,
             targets: Targets::Rotsee { exit },
+            route_wait: Duration::ZERO,
             _cluster: None,
         })
     }
@@ -923,7 +929,7 @@ const ROUTE_SETTLE_TIMEOUT: Duration = Duration::from_secs(90);
 /// Waits until some relay carries a 1-hop route to `exit` both ways, every edge scored above zero.
 /// A booting entry's first loopbacks fail and read its relays as dead for ~20-30 s (edge-client#272),
 /// and a session opened meanwhile finds no path. Warns on timeout; the scenario decides.
-async fn await_edgli_route_settled(edgli: &Edgli, exit: Address) -> anyhow::Result<()> {
+async fn await_edgli_route_settled(edgli: &Edgli, exit: Address) -> anyhow::Result<Duration> {
     use edgli::hopr_lib::api::graph::{NetworkGraphView, traits::EdgeObservableRead};
     use futures::StreamExt as _;
 
@@ -959,11 +965,11 @@ async fn await_edgli_route_settled(edgli: &Edgli, exit: Address) -> anyhow::Resu
             settled_since = None;
         } else if now - *settled_since.get_or_insert(now) >= ROUTE_SETTLED_FOR {
             tracing::info!(waited = ?started.elapsed(), "Edgli has a measured route to the exit");
-            return Ok(());
+            return Ok(started.elapsed());
         }
         if started.elapsed() >= ROUTE_SETTLE_TIMEOUT {
             tracing::warn!(%exit, "Edgli has no measured route to the exit; sessions may find no path");
-            return Ok(());
+            return Ok(started.elapsed());
         }
         tokio::time::sleep(LOCAL_POLL).await;
     }
