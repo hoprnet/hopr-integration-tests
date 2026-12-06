@@ -106,7 +106,7 @@ removal, liveness watchdog) and T12 (the ping-tier mask), T25–T29, T32, T33 (r
 | S2    | 2-hop session                                                     | 10 MiB, ≥99 %, SHA (A1); baseline >50 % inside fault scenarios                                        |
 | S3    | 3-hop session                                                     | baseline >50 %, inside fault scenarios only                                                           |
 | S4    | Return-path relayer spread (hoprnet#8331)                         | ≥ cand−1 active relayers, imbalance ≤3 (not gated)                                                    |
-| R1    | Return relay death; entry reassembly recovers                     | recovery ≤15 s beyond the healthy ramp, no stall >15 s, steady state, SHA intact: the recovery checks |
+| R1    | Return relay death; entry reassembly recovers                     | recovery and longest stall ≤15 s (30 s at 3 hops) past the ramp, steady state, SHA: recovery checks   |
 | R2    | Forward relay death; exit sequencer recovers                      | the recovery checks                                                                                   |
 | R3    | Relay death on both paths at 1 / 2 / 3 hops                       | the recovery checks                                                                                   |
 | R4    | Exit-only detection: exit↔relay link cut (1 / 2 hops)            | the recovery checks                                                                                   |
