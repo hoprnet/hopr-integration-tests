@@ -32,7 +32,7 @@
 //! # Running
 //!
 //! ```bash
-//! # both scenarios, ~11 min (~270 s + ~371 s, plus a chain bootstrap each)
+//! # both scenarios, ~11 min (~270 s + ~371 s, plus one chain bootstrap)
 //! HOPRD_SRC=../hoprd HOPRD_KEEP_ARTIFACTS=1 just pix > /tmp/pix.log 2>&1
 //!
 //! # just one
@@ -41,8 +41,8 @@
 //!
 //! The two run sequentially on one shared cluster, each booting its own entry with a different
 //! budget. `HOPRD_KEEP_ARTIFACTS=1` (the recipe's default) always, or the node logs are deleted
-//! at teardown and a failed run leaves nothing to read. Redirect with `>` rather than piping into `tail`: a pipeline's exit status is the last
-//! command's, so a failed run reports success.
+//! at teardown and a failed run leaves nothing to read. Redirect with `>` rather than piping into
+//! `tail`: a pipeline's exit status is the last command's, so a failed run reports success.
 //!
 //! Cargo captures test output on a pass, so the counter summaries logged below reach the log only
 //! for a failing run. Add `TEST_ARGS=--nocapture` to see them on green — at the cost of every
