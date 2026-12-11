@@ -803,23 +803,40 @@ async fn boot_edgli(
     pix: Option<edgli::PixEntryConfig>,
     channel_allowlist: Option<std::collections::HashSet<Address>>,
 ) -> anyhow::Result<(Edgli, futures::future::AbortHandle)> {
-    let hopr_keys: HoprKeys = IdentityRetrievalModes::FromFile {
-        password: &extra.password,
-        id_path: extra.keystore_path.to_str().unwrap(),
-    }
-    .try_into()?;
-
     tracing::info!(safe = %extra.safe_address, "booting Edgli");
-    let edgli = Edgli::new(
-        edgli_config(&extra.safe_address, &extra.module_address, tuning),
-        hopr_keys,
-        BlokliEndpoint::new(blokli_url.parse()?),
-        Some(tuning.connector),
-        tuning.probe_local,
-        None,
-        |s: EdgliInitState| tracing::info!(?s, "edgli init"),
-    )
-    .await?;
+    // A stable per-identity store keeps issued ticket indices across the tests of one binary;
+    // redb locks it while a previous Edgli is still shutting down, so retry on that error only.
+    let ticket_store = extra.keystore_path.with_extension("tickets.redb");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let edgli = loop {
+        let hopr_keys: HoprKeys = IdentityRetrievalModes::FromFile {
+            password: &extra.password,
+            id_path: extra.keystore_path.to_str().unwrap(),
+        }
+        .try_into()?;
+        match Edgli::new(
+            edgli_config(&extra.safe_address, &extra.module_address, tuning),
+            hopr_keys,
+            BlokliEndpoint::new(blokli_url.parse()?),
+            Some(tuning.connector),
+            tuning.probe_local,
+            Some(ticket_store.clone()),
+            |s: EdgliInitState| tracing::info!(?s, "edgli init"),
+        )
+        .await
+        {
+            Err(e)
+                if {
+                    let msg = format!("{e:?}").to_lowercase();
+                    msg.contains("already open") || msg.contains("alreadyopen")
+                } && tokio::time::Instant::now() < deadline =>
+            {
+                tracing::debug!("ticket store still locked by the previous Edgli, retrying");
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            res => break res?,
+        }
+    };
     tracing::info!("waiting for Edgli to connect to ≥2 peers");
     await_edgli_peers_connected(&edgli, 2).await?;
     if let Some(nodes) = cluster_nodes {

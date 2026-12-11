@@ -39,10 +39,9 @@
 //! HOPRD_SRC=../hoprd just pix edgli_entry_deposits_should_be_swept_into_the_exit_safe
 //! ```
 //!
-//! The two run sequentially on a fresh chain each — they want different entry budgets, and the
-//! cluster binds fixed ports, so they cannot share one. `HOPRD_KEEP_ARTIFACTS=1` (the recipe's
-//! default) always, or the node logs are deleted at teardown and a failed run leaves nothing to
-//! read. Redirect with `>` rather than piping into `tail`: a pipeline's exit status is the last
+//! The two run sequentially on one shared cluster, each booting its own entry with a different
+//! budget. `HOPRD_KEEP_ARTIFACTS=1` (the recipe's default) always, or the node logs are deleted
+//! at teardown and a failed run leaves nothing to read. Redirect with `>` rather than piping into `tail`: a pipeline's exit status is the last
 //! command's, so a failed run reports success.
 //!
 //! Cargo captures test output on a pass, so the counter summaries logged below reach the log only
