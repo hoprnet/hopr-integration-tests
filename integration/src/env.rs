@@ -699,7 +699,6 @@ impl IntegrationEnv {
                     capabilities,
                     max_surbs_per_data_packet: PACKET_PAYLOAD_SIZE / SURB_SIZE,
                     surb_management: Some(ping_tier),
-                    flow_control: Some(edgli::FlowControlConfig::robust()),
                     ..Default::default()
                 },
             )

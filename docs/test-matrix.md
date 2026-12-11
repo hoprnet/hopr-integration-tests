@@ -59,7 +59,7 @@ Not in CI: upload_survival (T24 with a shrunk opener cache; fails end to end on 
 
 `wireguard.rs` runs gnosis_vpn-testenv's diagnostic tests on the HOPR layer: gnosis_vpn-client's
 WireGuard session (`IntegrationEnv::open_vpn_session`: 1 hop, `Segmentation | NoDelay`, maxed-out
-SURBs, the ping-to-main SURB ramp, robust flow control, PIX off). Its far end echoes, sinks or pushes
+SURBs, the ping-to-main SURB ramp, PIX off). Its far end echoes, sinks or pushes
 WireGuard-sized datagrams, or terminates TCP: smoltcp runs at both ends of the tunnel, one IP packet
 per 1452 B datagram, with ICMP pings next to the transfer. Tests use testenv's thresholds. One
 3-node cluster with a flat 1 ms latency profile, so `delay_link` can impair a link at runtime.
