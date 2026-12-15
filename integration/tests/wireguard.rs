@@ -1528,3 +1528,74 @@ async fn a_long_session_should_hold_its_loss_and_memory() -> anyhow::Result<()> 
     })
     .await
 }
+
+/// Does a bulk transfer stall behind its own SURB buffer once the target balancer is asked to
+/// hold far more than [`VPN_MAIN_TIER`] does?
+///
+/// # The incident this characterizes
+///
+/// A `gnosis_vpn-client` Session over a 1-hop exit went `Connected (stalled)` three times in
+/// under two minutes right after a tunnel restart: the sequencer logged hundreds of `old item`
+/// drops per stall and `emitted=0 discarded=636` on one window. A relayer briefly read
+/// `judged dead` mid-stall and recovered a second later — a *symptom* of overdue replies, not a
+/// cause, and this scenario does not touch relay topology at all. The exit-side investigation
+/// pinned the likely mechanism to the Exit's own SURB buffer: data and (in that incident, PIX
+/// keep-alive) traffic share one pipeline, and depth there is latency, not bandwidth — a target
+/// deeper than what the data rate can drain parks packets behind a backlog.
+///
+/// This scenario drives that same mechanism without PIX: `IntegrationEnv::open_vpn_session`
+/// already ramps the balancer from `env::VPN_PING_TIER` up to its `main_tier` argument over
+/// `env::VPN_RAMP_STEPS` 1 s steps rather than jumping straight there, which only makes sense if
+/// the authors already treat a sudden deep target as a latency hazard worth ramping around. This
+/// test asks what `open_vpn_session` is being ramped away from: a `main_tier` an order of
+/// magnitude past [`VPN_MAIN_TIER`] on its own, reached by the same ramp.
+///
+/// # What this does not prove
+///
+/// No PIX fill runs here (`vpn_env` uses plain `setup_with`, and `open_vpn_session` never calls
+/// `with_pix`): nothing in this harness currently combines PIX's fill-driven keep-alive traffic
+/// with the VPN session shape, so whether PIX fill specifically — as opposed to the balancer's own
+/// pursuit of a deep target — reproduces the incident's `discarded`/`old item` counters is still
+/// open. [`bulk`]'s own `STALL_MAX_S` and `ARRIVAL_MIN_PCT` are this suite's ratified bounds, not
+/// invented for this test, so this is read against the same bar every other bulk transfer here is.
+///
+/// `#[ignore]` like every other scenario in this file: needs external binaries and a chain.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+#[ignore = "requires hoprd/hoprd-localcluster binaries and a chain"]
+async fn a_bulk_transfer_stalls_behind_an_overdeep_surb_buffer() -> anyhow::Result<()> {
+    // Buffer bytes only, pushed an order of magnitude past `VPN_MAIN_TIER`'s own target; the
+    // upstream rate stays the same, so a change in outcome traces to depth, not to bandwidth.
+    const OVERDEEP_TIER: (u64, u64) = (500_000_000, VPN_MAIN_TIER.1);
+
+    let env = step("setup", vpn_env()).await?;
+    let far_end = udp_service::spawn(Mode::Echo).await?;
+    let session = env
+        .open_vpn_session(
+            far_end.target(),
+            wg_capabilities(),
+            vpn_surb_tier(OVERDEEP_TIER),
+        )
+        .await?;
+    tokio::time::sleep(RAMP_WAIT).await;
+    let (mut rx, mut tx) = tokio::io::split(session);
+
+    // `bulk` itself asserts `arrival_pct >= ARRIVAL_MIN_PCT`, `longest_stall <= STALL_MAX_S` and
+    // an intact payload — the same bar `a_trickle_on_another_session_should_not_starve_a_transfer`
+    // holds a transfer to under contention from another session. Here the contention is the
+    // balancer's own pursuit of `OVERDEEP_TIER`, not another session.
+    let transfer = bulk(
+        &mut rx,
+        &mut tx,
+        BULK_BYTES,
+        WG_DATAGRAM,
+        ARRIVAL_MIN_PCT,
+        "overdeep-buffer",
+    )
+    .await?;
+    tracing::info!(
+        arrival_pct = transfer.arrival_pct(),
+        longest_stall = transfer.longest_stall(),
+        "overdeep-buffer bulk transfer PASSED"
+    );
+    Ok(())
+}
