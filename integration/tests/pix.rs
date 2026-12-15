@@ -250,20 +250,22 @@ async fn edgli_entry_deposits_should_be_swept_into_the_exit_safe() -> anyhow::Re
 
     let env = IntegrationEnv::setup_pix(budget).await?;
 
-    // Sampled *before* the Session opens. Establishing it hands out SSA #1's deposit address and
-    // edgli deposits for it after a 500 ms buffer: the transfer is mined ~0.5 s after `open`
-    // returns, the Exit confirms it 3-6 s later. Sampling after `open` can land on the far side of
-    // that first deposit and drop one cycle from the entry's delta (8 vs 9 and 6 vs 7 in the two
-    // failing runs). A further channel open can still land in the widened window, but that only
-    // lowers the entry's Safe, which `safe_drop >= recovered` tolerates. The Exit's balance is read
-    // before its counters, as at the end: `recovered` is paired with `cycles` derived from it.
+    // Both sides are sampled *before* the Session opens. Establishing it hands out SSA #1's deposit
+    // address and edgli deposits for it after a 500 ms buffer: the transfer is mined while `open`
+    // still waits for the first SURB fill, and the Exit can confirm it before `open` returns.
+    // Sampling after `open` can land on the far side of that first deposit and drop one cycle from
+    // that side's delta (the entry's Safe in the two failing runs, 8 vs 9 and 6 vs 7). A further
+    // channel open can still land in the widened window, but that only lowers the entry's Safe,
+    // which `safe_drop >= recovered` tolerates. The Exit's balance is read before its counters here
+    // and after them at the end, so that `recovered` covers every sweep the counters count.
     let entry_before = env.entry_safe_balance().await?;
     let entry_counters_before = pix::sample_entry();
-
-    let (session, exit_addr) = env.open_unreliable_session_paths(HOPS, HOPS).await?;
+    let exit_addr = env.dest_for(HOPS)?;
     let exit = node_for(&env, exit_addr)?;
     let exit_before = pix::node_balances(&exit).await?;
     let exit_counters_before = pix::sample_exit(&exit).await?;
+
+    let session = env.open_unreliable_session(HOPS).await?;
     tracing::info!(
         exit = %exit_addr, entry_safe = %entry_before, exit_safe = %exit_before.safe,
         elapsed = ?t0.elapsed(),
@@ -510,17 +512,16 @@ async fn a_session_should_close_when_the_entry_can_no_longer_deposit() -> anyhow
     );
 
     let env = IntegrationEnv::setup_pix(budget).await?;
-    // The Entry's side is read before the Session opens: the Exit asks for the first cycle as the
+    // Both sides are read before the Session opens: the Exit asks for the first cycle as the
     // Session is established, and its deposit can land before the opening returns (the paced SURB
-    // fill makes the opening take longer than the deposit at a small SURB target). Read after it,
-    // the first deposit would be missing from the count the budget is asserted against.
+    // fill holds the opening for over a second). Read after it, the first deposit could be missing
+    // from the count the budget is asserted against.
     let entry_counters_before = pix::sample_entry();
     let entry_safe_before = env.entry_safe_balance().await?;
-    let (session, exit_addr) = env.open_unreliable_session_paths(HOPS, HOPS).await?;
-    let exit = node_for(&env, exit_addr)?;
-
+    let exit = node_for(&env, env.dest_for(HOPS)?)?;
     let exit_before = pix::node_balances(&exit).await?;
     let exit_counters_before = pix::sample_exit(&exit).await?;
+    let session = env.open_unreliable_session(HOPS).await?;
 
     // The budget has to be what binds, so the Safe must be able to cover it — otherwise the entry
     // runs dry first and the run ends for a reason with no assertion behind it.
