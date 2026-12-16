@@ -698,8 +698,8 @@ pix_build() {
   echo "building PIX-enabled hoprd + hoprd-localcluster from ${src}"
   (cd "${src}" && nix develop -c cargo build --release -p hoprd --features strategy-pix-test) || return 1
   (cd "${src}" && nix develop -c cargo build --release -p hoprd-localcluster) || return 1
-  export HOPRD_BIN="${src}/target/release/hoprd"
-  export HOPRD_LOCALCLUSTER_BIN="${src}/target/release/hoprd-localcluster"
+  export HOPRD_BIN="${CARGO_TARGET_DIR:-${src}/target}/release/hoprd"
+  export HOPRD_LOCALCLUSTER_BIN="${CARGO_TARGET_DIR:-${src}/target}/release/hoprd-localcluster"
 }
 
 # Build hoprd + hoprd-localcluster from a hoprd checkout with TRACE logs compiled in.
