@@ -13,7 +13,7 @@
 //! Each scenario needs a cluster of its own (`just return-fill-stall` runs them one by one).
 //!
 //! Knobs: `RETURN_FILL_RTT_MS` (350), `RETURN_FILL_LOSS` (0.01), `RETURN_FILL_BURST` (unset, mean
-//! drop run), `RETURN_FILL_RUN_SECS` (180) and `RETURN_FILL_RECOVERY_SECS` (7200, piz-palu-prod's).
+//! drop run), `RETURN_FILL_JITTER_MS` (0), `RETURN_FILL_PIX` (1), `RETURN_FILL_RUN_SECS` (180) and `RETURN_FILL_RECOVERY_SECS` (7200, piz-palu-prod's).
 
 use std::time::{Duration, Instant};
 
@@ -60,8 +60,12 @@ fn run_for() -> Duration {
 /// Half the RTT each way between Edgli and every node; `loss` only on what Edgli receives.
 fn shape_yaml(entry: usize, download_loss: f64) -> String {
     let one_way = rtt().as_millis() / 2;
-    let jitter = one_way / 6;
-    let delay = format!("\"{one_way}ms±{jitter}ms\"");
+    // Per-datagram jitter lets the relay reorder QUIC packets, which a real path does not do.
+    let jitter: u128 = env_or("RETURN_FILL_JITTER_MS", 0);
+    let delay = match jitter {
+        0 => format!("\"{one_way}ms\""),
+        j => format!("\"{one_way}ms±{j}ms\""),
+    };
     let burst = std::env::var("RETURN_FILL_BURST")
         .map(|b| format!(", burst: {b}"))
         .unwrap_or_default();
@@ -127,10 +131,12 @@ fn node_for(env: &IntegrationEnv, address: Address) -> anyhow::Result<NodeInfo> 
         .with_context(|| format!("no cluster node at {address}"))
 }
 
-/// Packets the Exit sent home for PIX Sessions, funded or not: fill plus the pings' echoes.
-async fn exit_egress(exit: &NodeInfo) -> anyhow::Result<u64> {
+/// Times the Exit's fill sent less than planned, by reason (`surb_reserve`, `stalled`). The fill
+/// packet counter itself is a `hopr_session_*` family, which hoprd's `/metrics` strips.
+async fn fill_backoffs(exit: &NodeInfo) -> anyhow::Result<(u64, u64)> {
     let t = pix_exit::sample(exit).await?;
-    Ok(t.egress("funded").unwrap_or(0) + t.egress("predeposit").unwrap_or(0))
+    let backoffs = |reason| t.counter("hopr_pix_fill_backoff_total", "reason", reason).unwrap_or(0);
+    Ok((backoffs("surb_reserve"), backoffs("stalled")))
 }
 
 async fn await_deposit(exit: &NodeInfo) -> anyhow::Result<()> {
@@ -233,24 +239,37 @@ async fn run(
             far_end.target(),
             wg_capabilities(),
             vpn_surb_tier(VPN_MAIN_TIER),
-            true,
+            pix_on(),
             flow_control,
         )
-        .await?;
+        .await;
+    let session = match session {
+        Ok(session) => session,
+        Err(error) => {
+            tracing::error!("{label}: no session; the entry's graph:\n{}", env.graph_report().await);
+            return Err(error);
+        }
+    };
+    // A connected client probes at `Dial::LOW`; the harness's own 40 probes/s would fill a lossy link.
+    env.apply_connected_client_probing(&[])?;
     tokio::time::sleep(RAMP_WAIT).await;
-    await_deposit(&exit).await?;
+    if pix_on() {
+        await_deposit(&exit).await?;
+    }
     tracing::info!(
         label,
         "deposit confirmed at the Exit: fill starts now, as at 02:24:46 in prod"
     );
 
     let entry_before = session_metrics::sample();
-    let egress_before = exit_egress(&exit).await?;
+    let backoffs_before = fill_backoffs(&exit).await?;
     let started = Instant::now();
     let pings = ping_for(session, run_for()).await?;
-    let fill_pps =
-        (exit_egress(&exit).await? - egress_before) as f64 / started.elapsed().as_secs_f64();
     let entry = entry_before.delta(&session_metrics::sample());
+    // What reached the Entry: fill plus the pings' echoes, capped by the link when it is lossy.
+    let fill_pps = entry.packets_in().unwrap_or(0) as f64 / started.elapsed().as_secs_f64();
+    let backoffs = fill_backoffs(&exit).await?;
+    let backoffs = (backoffs.0 - backoffs_before.0, backoffs.1 - backoffs_before.1);
 
     let bad: Vec<&Ping> = pings
         .iter()
@@ -262,7 +281,7 @@ async fn run(
     let lost = pings.iter().filter(|p| p.rtt.is_none()).count();
     tracing::info!(
         "{label}: {} pings, {lost} lost, {} late >= {LATE:?}, rtt min {:?} p50 {:?} p95 {:?} max {:?}; \
-         Exit egress {fill_pps:.1} pkt/s; entry: {}",
+         arrivals {fill_pps:.1} pkt/s; fill backoffs surb_reserve/stalled {backoffs:?}; entry: {}",
         pings.len(),
         bad.len() - lost,
         rtts.first(),
@@ -291,16 +310,17 @@ async fn run(
 /// The run is void unless the shaping reached the pings and the Exit was filling.
 fn ensure_shaped(outcome: &Outcome, fill: bool) -> anyhow::Result<()> {
     let floor = rtt().mul_f64(0.8);
+    // No ping back at all is a stall, not a bypass: only a returned ping can show a short RTT.
     anyhow::ensure!(
-        outcome.min_rtt.is_some_and(|r| r >= floor),
+        outcome.min_rtt.is_none_or(|r| r >= floor),
         "fastest ping {:?} is under {floor:?}: Edgli's links bypassed the latency relays, so the \
          loss never reached them either",
         outcome.min_rtt
     );
     if fill {
         anyhow::ensure!(
-            outcome.fill_pps >= 40.0,
-            "the Exit sent only {:.1} pkt/s: fill was not running at prod rate",
+            outcome.fill_pps >= 20.0,
+            "only {:.1} pkt/s reached the Entry: fill was not running",
             outcome.fill_pps
         );
     }
@@ -310,11 +330,16 @@ fn ensure_shaped(outcome: &Outcome, fill: bool) -> anyhow::Result<()> {
 fn ensure_healthy(label: &str, outcome: &Outcome) -> anyhow::Result<()> {
     anyhow::ensure!(
         outcome.bad_share <= MAX_BAD_SHARE,
-        "{label}: {:.0} % of pings were late (>= {LATE:?}) or lost, at {:.1} pkt/s of Exit fill",
+        "{label}: {:.0} % of pings were late (>= {LATE:?}) or lost, at {:.1} pkt/s reaching the Entry",
         outcome.bad_share * 100.0,
         outcome.fill_pps
     );
     Ok(())
+}
+
+/// `RETURN_FILL_PIX=0` opens the Session without PIX, to tell a PIX effect from a transport one.
+fn pix_on() -> bool {
+    env_or("RETURN_FILL_PIX", 1) != 0
 }
 
 fn download_loss() -> f64 {
