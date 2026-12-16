@@ -208,7 +208,8 @@ return-fill-stall *scenarios:
     set -euo pipefail
     source scripts/integration/lib.sh
     pix_build '{{hoprd_src}}'
-    just build-chain
+    # REUSE_CHAIN=1 keeps the result-bloklid/result-foundry already built: bloklid from source is heavy.
+    [ "${REUSE_CHAIN:-}" = 1 ] && [ -e result-bloklid ] && [ -e result-foundry ] || just build-chain
     pix_check_hoprd "${HOPRD_BIN}"
     grep -qa 'rate_pps' "${HOPRD_LOCALCLUSTER_BIN}" || {
       echo "${HOPRD_LOCALCLUSTER_BIN} has no per-node loss; build HOPRD_SRC with hoprd#337." >&2
