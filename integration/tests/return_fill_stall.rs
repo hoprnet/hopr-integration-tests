@@ -106,7 +106,7 @@ async fn shaped_env(
         ),
     ]);
     // Idle fill paces a cycle to `max_recovery_time`: prod's 2 h doubles the rate of upstream's 4 h.
-    let recovery: u64 = env_or("RETURN_FILL_RECOVERY_SECS", 7200);
+    let recovery = recovery_secs();
     let pix_yaml = prod_pix::cluster_pix_yaml()
         .replace(
             &format!(
@@ -277,6 +277,17 @@ async fn run(
     let backoffs_before = fill_backoffs(&exit).await?;
     let started = Instant::now();
     let pings = ping_for(session, run_for()).await?;
+    let timeline: Vec<String> = pings
+        .iter()
+        .map(|p| {
+            p.rtt
+                .map_or("x".into(), |r| format!("{:.1}", r.as_secs_f64()))
+        })
+        .collect();
+    tracing::info!(
+        "{label}: ping RTTs in s, one per second (x = lost): {}",
+        timeline.join(" ")
+    );
     let entry = entry_before.delta(&session_metrics::sample());
     // What reached the Entry: fill plus the pings' echoes, capped by the link when it is lossy.
     let fill_pps = entry.packets_in().unwrap_or(0) as f64 / started.elapsed().as_secs_f64();
@@ -333,10 +344,12 @@ fn ensure_shaped(outcome: &Outcome, fill: bool) -> anyhow::Result<()> {
          loss never reached them either",
         outcome.min_rtt
     );
+    // Half the planned idle fill, or whatever the lossy link lets through, whichever is lower.
+    let floor_pps = (expected_fill_pps() / 2.0).min(20.0);
     if fill {
         anyhow::ensure!(
-            outcome.fill_pps >= 20.0,
-            "only {:.1} pkt/s reached the Entry: fill was not running",
+            outcome.fill_pps >= floor_pps,
+            "only {:.1} pkt/s reached the Entry (floor {floor_pps:.1}): fill was not running",
             outcome.fill_pps
         );
     }
@@ -356,6 +369,16 @@ fn ensure_healthy(label: &str, outcome: &Outcome) -> anyhow::Result<()> {
 /// `RETURN_FILL_PIX=0` opens the Session without PIX, to tell a PIX effect from a transport one.
 fn pix_on() -> bool {
     env_or("RETURN_FILL_PIX", 1) != 0
+}
+
+fn recovery_secs() -> u64 {
+    env_or("RETURN_FILL_RECOVERY_SECS", 7200)
+}
+
+/// The Exit's idle fill rate: a cycle's packets, plus the loss margin, over 0.75 of the recovery time.
+fn expected_fill_pps() -> f64 {
+    prod_pix::CYCLE_PACKETS as f64 * 1.05
+        / (prod_pix::FILL_FINISH_FRACTION * recovery_secs() as f64)
 }
 
 fn link_loss() -> f64 {
