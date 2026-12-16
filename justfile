@@ -147,6 +147,21 @@ wireguard *scenarios: build build-chain
       pin_deps
       exec bash scripts/integration/run-binchain.sh'
 
+# Forward-path loss on the client's WireGuard Session (hoprnet#8874); see integration/tests/forward_loss.rs.
+# FORWARD_LOSS_EXIT_FRAME_TIMEOUT_MS sets the nodes' max_frame_timeout for the control run.
+forward-loss *scenarios: build build-chain
+    #!/usr/bin/env bash
+    set -euo pipefail
+    unset TEST_TARGETS
+    export TEST_TARGET=forward_loss HOPRNET_SHELL='{{hoprnet}}'
+    [ -n '{{scenarios}}' ] && export SCENARIOS='{{scenarios}}'
+    source scripts/integration/lib.sh
+    with_restored_manifest bash -c '
+      set -euo pipefail
+      source scripts/integration/lib.sh
+      pin_deps
+      exec bash scripts/integration/run-binchain.sh'
+
 # End-to-end PIX with edgli as the paying entry (binary chain; CI's `pr` tier runs it too).
 # Builds hoprd from HOPRD_SRC (default ../hoprd) because the nix flake has no PIX binary.
 # See integration/tests/pix.rs. Optional args = test-name filters.
