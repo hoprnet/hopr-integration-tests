@@ -200,8 +200,8 @@ pix-shapes *scenarios:
       exec bash scripts/integration/run-binchain.sh'
 
 # PIX fill over a lossy, long-RTT download (GnosisVPN 2026-12-15). See
-# integration/tests/return_fill_stall.rs. Needs a HOPRD_SRC whose localcluster has per-node loss
-# (hoprd#337). Each scenario shapes its own cluster, so each runs alone, on one shared chain.
+# integration/tests/return_fill_stall.rs. Needs a HOPRD_SRC whose localcluster has per-node and per-link
+# loss (hoprd#355). Each scenario shapes its own cluster, so each runs alone, on one shared chain.
 #   RETURN_FILL_RTT_MS=150 RETURN_FILL_LOSS=0.02 just return-fill-stall lossy_download_fill_on_should_keep_pings_on_time
 return-fill-stall *scenarios:
     #!/usr/bin/env bash
@@ -211,8 +211,8 @@ return-fill-stall *scenarios:
     # REUSE_CHAIN=1 keeps the result-bloklid/result-foundry already built: bloklid from source is heavy.
     [ "${REUSE_CHAIN:-}" = 1 ] && [ -e result-bloklid ] && [ -e result-foundry ] || just build-chain
     pix_check_hoprd "${HOPRD_BIN}"
-    grep -qa 'rate_pps' "${HOPRD_LOCALCLUSTER_BIN}" || {
-      echo "${HOPRD_LOCALCLUSTER_BIN} has no per-node loss; build HOPRD_SRC with hoprd#337." >&2
+    grep -qa 'per_link loss' "${HOPRD_LOCALCLUSTER_BIN}" || {
+      echo "${HOPRD_LOCALCLUSTER_BIN} has no per-link loss; build HOPRD_SRC with hoprd#355." >&2
       exit 1
     }
     it_env
@@ -222,6 +222,7 @@ return-fill-stall *scenarios:
     [ -n "${scenarios}" ] || scenarios="clean_long_link_fill_on_should_keep_pings_on_time
       lossy_download_fill_on_should_keep_pings_on_time
       lossy_download_fill_off_should_keep_pings_on_time
+      lossy_upload_fill_on_should_keep_pings_on_time
       lossy_download_fill_on_no_frame_age_should_keep_pings_on_time"
     chain_start
     trap chain_stop EXIT

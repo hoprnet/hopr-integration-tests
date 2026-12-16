@@ -7,7 +7,7 @@
 //! the download side; fill off, or loss on the upload side only, stayed healthy.
 //!
 //! Edgli is the Entry. The localcluster relays shape every datagram *to* it by its node index
-//! (`per_node`, hoprd#337), so `loss` hits relayer → Entry only. Delay is set both ways, and every
+//! (`per_node`, hoprd#355), so `loss` hits relayer → Entry only. Delay is set both ways, and every
 //! run checks it reached the pings: a relayer that dialled Edgli directly would bypass the relay.
 //!
 //! Each scenario needs a cluster of its own (`just return-fill-stall` runs them one by one).
@@ -57,8 +57,9 @@ fn run_for() -> Duration {
     Duration::from_secs(env_or("RETURN_FILL_RUN_SECS", 180))
 }
 
-/// Half the RTT each way between Edgli and every node; `loss` only on what Edgli receives.
-fn shape_yaml(entry: usize, download_loss: f64) -> String {
+/// Half the RTT each way between Edgli and every node; loss on what Edgli receives (download) and
+/// on what it sends (upload, `per_link` loss).
+fn shape_yaml(entry: usize, download_loss: f64, upload_loss: f64) -> String {
     let one_way = rtt().as_millis() / 2;
     // Per-datagram jitter lets the relay reorder QUIC packets, which a real path does not do.
     let jitter: u128 = env_or("RETURN_FILL_JITTER_MS", 0);
@@ -73,15 +74,20 @@ fn shape_yaml(entry: usize, download_loss: f64) -> String {
         "default: \"1ms\"\nper_node:\n  {entry}: {{ delay: {delay}, loss: {download_loss}{burst} }}\nper_link:\n"
     );
     for node in 0..NODES {
-        yaml += &format!("  - {{ from: {entry}, to: {node}, delay: {delay} }}\n");
+        yaml +=
+            &format!("  - {{ from: {entry}, to: {node}, delay: {delay}, loss: {upload_loss} }}\n");
     }
     yaml
 }
 
 /// The Entry's PIX profile at prod geometry, with the Exit's fill on or off, over a shaped download.
-async fn shaped_env(fill: bool, download_loss: f64) -> anyhow::Result<IntegrationEnv> {
+async fn shaped_env(
+    fill: bool,
+    download_loss: f64,
+    upload_loss: f64,
+) -> anyhow::Result<IntegrationEnv> {
     let entry = env::next_edge_node_index();
-    let yaml = shape_yaml(entry, download_loss);
+    let yaml = shape_yaml(entry, download_loss, upload_loss);
     tracing::info!(entry, fill, "link shape:\n{yaml}");
     cluster::request_cluster_size(NODES);
     anyhow::ensure!(
@@ -135,7 +141,10 @@ fn node_for(env: &IntegrationEnv, address: Address) -> anyhow::Result<NodeInfo> 
 /// packet counter itself is a `hopr_session_*` family, which hoprd's `/metrics` strips.
 async fn fill_backoffs(exit: &NodeInfo) -> anyhow::Result<(u64, u64)> {
     let t = pix_exit::sample(exit).await?;
-    let backoffs = |reason| t.counter("hopr_pix_fill_backoff_total", "reason", reason).unwrap_or(0);
+    let backoffs = |reason| {
+        t.counter("hopr_pix_fill_backoff_total", "reason", reason)
+            .unwrap_or(0)
+    };
     Ok((backoffs("surb_reserve"), backoffs("stalled")))
 }
 
@@ -246,7 +255,10 @@ async fn run(
     let session = match session {
         Ok(session) => session,
         Err(error) => {
-            tracing::error!("{label}: no session; the entry's graph:\n{}", env.graph_report().await);
+            tracing::error!(
+                "{label}: no session; the entry's graph:\n{}",
+                env.graph_report().await
+            );
             return Err(error);
         }
     };
@@ -269,7 +281,10 @@ async fn run(
     // What reached the Entry: fill plus the pings' echoes, capped by the link when it is lossy.
     let fill_pps = entry.packets_in().unwrap_or(0) as f64 / started.elapsed().as_secs_f64();
     let backoffs = fill_backoffs(&exit).await?;
-    let backoffs = (backoffs.0 - backoffs_before.0, backoffs.1 - backoffs_before.1);
+    let backoffs = (
+        backoffs.0 - backoffs_before.0,
+        backoffs.1 - backoffs_before.1,
+    );
 
     let bad: Vec<&Ping> = pings
         .iter()
@@ -290,6 +305,7 @@ async fn run(
         rtts.last(),
         entry.summary()
     );
+    tracing::info!("{label}: entry counters moved: {}", entry.nonzero());
     for p in &bad {
         tracing::info!(
             "{label}: ping at {:>6.1} s {}",
@@ -342,15 +358,15 @@ fn pix_on() -> bool {
     env_or("RETURN_FILL_PIX", 1) != 0
 }
 
-fn download_loss() -> f64 {
+fn link_loss() -> f64 {
     env_or("RETURN_FILL_LOSS", 0.01)
 }
 
 /// Run A: the long RTT alone, with fill on, keeps up.
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
-#[ignore = "requires PIX-enabled hoprd and a hoprd-localcluster with per-node loss (hoprd#337)"]
+#[ignore = "requires PIX-enabled hoprd and a hoprd-localcluster with per-link loss (hoprd#355)"]
 async fn clean_long_link_fill_on_should_keep_pings_on_time() -> anyhow::Result<()> {
-    let env = shaped_env(true, 0.0).await?;
+    let env = shaped_env(true, 0.0, 0.0).await?;
     let outcome = run("clean", &env, Some(edgli::FlowControlConfig::robust())).await?;
     ensure_shaped(&outcome, true)?;
     ensure_healthy("clean", &outcome)
@@ -358,9 +374,9 @@ async fn clean_long_link_fill_on_should_keep_pings_on_time() -> anyhow::Result<(
 
 /// Run B, the incident: fill over a lossy download. Fails while fill outruns the lossy link.
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
-#[ignore = "requires PIX-enabled hoprd and a hoprd-localcluster with per-node loss (hoprd#337)"]
+#[ignore = "requires PIX-enabled hoprd and a hoprd-localcluster with per-link loss (hoprd#355)"]
 async fn lossy_download_fill_on_should_keep_pings_on_time() -> anyhow::Result<()> {
-    let env = shaped_env(true, download_loss()).await?;
+    let env = shaped_env(true, link_loss(), 0.0).await?;
     let outcome = run(
         "lossy download",
         &env,
@@ -371,11 +387,26 @@ async fn lossy_download_fill_on_should_keep_pings_on_time() -> anyhow::Result<()
     ensure_healthy("lossy download", &outcome)
 }
 
+/// Run C, the control: the same loss on the upload only (`per_link`), with fill on, is healthy.
+#[test_log::test(tokio::test(flavor = "multi_thread"))]
+#[ignore = "requires PIX-enabled hoprd and a hoprd-localcluster with per-link loss (hoprd#355)"]
+async fn lossy_upload_fill_on_should_keep_pings_on_time() -> anyhow::Result<()> {
+    let env = shaped_env(true, 0.0, link_loss()).await?;
+    let outcome = run(
+        "lossy upload",
+        &env,
+        Some(edgli::FlowControlConfig::robust()),
+    )
+    .await?;
+    ensure_shaped(&outcome, true)?;
+    ensure_healthy("lossy upload", &outcome)
+}
+
 /// Run D, the control: the same lossy download without fill is healthy.
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
-#[ignore = "requires PIX-enabled hoprd and a hoprd-localcluster with per-node loss (hoprd#337)"]
+#[ignore = "requires PIX-enabled hoprd and a hoprd-localcluster with per-link loss (hoprd#355)"]
 async fn lossy_download_fill_off_should_keep_pings_on_time() -> anyhow::Result<()> {
-    let env = shaped_env(false, download_loss()).await?;
+    let env = shaped_env(false, link_loss(), 0.0).await?;
     let outcome = run(
         "lossy download, no fill",
         &env,
@@ -389,9 +420,9 @@ async fn lossy_download_fill_off_should_keep_pings_on_time() -> anyhow::Result<(
 /// Run E: run B with gnosis_vpn-client#1144's session config (no `flow_control`, no 2 s frame age).
 /// Late frames are then delivered instead of dropped, but late is still late.
 #[test_log::test(tokio::test(flavor = "multi_thread"))]
-#[ignore = "requires PIX-enabled hoprd and a hoprd-localcluster with per-node loss (hoprd#337)"]
+#[ignore = "requires PIX-enabled hoprd and a hoprd-localcluster with per-link loss (hoprd#355)"]
 async fn lossy_download_fill_on_no_frame_age_should_keep_pings_on_time() -> anyhow::Result<()> {
-    let env = shaped_env(true, download_loss()).await?;
+    let env = shaped_env(true, link_loss(), 0.0).await?;
     let outcome = run("lossy download, no frame age", &env, None).await?;
     ensure_shaped(&outcome, true)?;
     ensure_healthy("lossy download, no frame age", &outcome)

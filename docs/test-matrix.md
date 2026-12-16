@@ -55,7 +55,7 @@ in both the Exit and the edgli Entry; the tier fails on a localcluster without t
 Not in CI: upload_survival (T24 with a shrunk opener cache; fails end to end on hoprnet master
 `2acc3a5` although it carries hoprnet#8417: 15 % echoed, 13 s stall), rotsee, profiling.
 return_fill_stall (`just return-fill-stall`) is not in CI either: it needs a localcluster with
-per-node loss (hoprd#337) and a cluster per scenario. It runs the VPN Session with PIX over a
+per-node and per-link loss (hoprd#355) and a cluster per scenario. It runs the VPN Session with PIX over a
 350 ms, 1 %-loss download (GnosisVPN 2026-12-15); the fill-on lossy scenarios are expected to fail.
 
 ## gnosis_vpn-testenv tests (#49)
