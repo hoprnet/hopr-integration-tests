@@ -502,7 +502,18 @@ async fn the_deployed_geometry_should_complete_and_sweep_its_cycles() -> anyhow:
     );
 
     let env = IntegrationEnv::setup_pix_with(prod_pix::entry_config()?).await?;
-    let (session, exit_addr) = env
+    // Both sides are read before the Session opens: the Exit asks for the first deposit while the
+    // Session is being established and can confirm it before the open returns. Read after it, the
+    // first deposit could be missing from the deltas.
+    let exit_addr = env.dest_for(FORWARD_HOPS)?;
+    let exit = node_for(&env, exit_addr)?;
+    let exit_before = pix::node_balances(&exit).await?;
+    let exit_counters_before = pix::sample_exit(&exit).await?;
+    let entry_counters_before = pix::sample_entry();
+    let entry_before = env.entry_safe_balance().await?;
+    tracing::info!(entry_safe = %entry_before, exit_safe = %exit_before.safe, "balances before the session");
+
+    let (session, _) = env
         .open_pix_session_with(
             FORWARD_HOPS,
             RETURN_HOPS,
@@ -510,16 +521,10 @@ async fn the_deployed_geometry_should_complete_and_sweep_its_cycles() -> anyhow:
             hoprd_integration_test::SessionTarget::ExitNode(0),
         )
         .await?;
-    let exit = node_for(&env, exit_addr)?;
     tracing::info!(exit = %exit_addr, elapsed = ?t0.elapsed(), "PIX session open at the deployed geometry");
 
-    let exit_before = pix::node_balances(&exit).await?;
-    let exit_counters_before = pix::sample_exit(&exit).await?;
-    let entry_counters_before = pix::sample_entry();
-    let entry_before = env.entry_safe_balance().await?;
     let gate_before = pix_exit::sample(&exit).await?;
     let sampler = pix_exit::Sampler::start(&exit);
-    tracing::info!(entry_safe = %entry_before, exit_safe = %exit_before.safe, "balances before the session");
 
     let payload = payload_for(TRAFFIC_BUDGET);
     tracing::info!(
