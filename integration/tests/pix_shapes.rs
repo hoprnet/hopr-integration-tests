@@ -71,6 +71,23 @@ fn node_for(
         .with_context(|| format!("no cluster node with address {address}"))
 }
 
+/// Read the Exit's PIX counters, then open the Session: the baseline must precede the open.
+///
+/// The Exit asks for the first deposit while the Session is being established and can confirm it
+/// before the open returns. Counters read after the open may already hold that confirmation, which
+/// then drops out of the delta, and the scenario counts one deposit too few.
+async fn open_session(
+    env: &IntegrationEnv,
+    target: hoprd_integration_test::SessionTarget,
+) -> anyhow::Result<(hoprd_integration_test::HoprSession, NodeInfo, PixCounters)> {
+    let exit = node_for(env, env.dest_for(HOPS)?)?;
+    let before = pix::sample_exit(&exit).await?;
+    let (session, _) = env
+        .open_pix_session_with(HOPS, HOPS, shapes::surb_balancer(), target)
+        .await?;
+    Ok((session, exit, before))
+}
+
 /// Poll the Exit until it has swept `target` cycles, or the budget expires.
 ///
 /// Returns the delta seen rather than erroring on timeout, deliberately: the assertion that follows
@@ -527,16 +544,8 @@ async fn an_idle_session_completes_its_cycle_on_exit_fill() -> anyhow::Result<()
     cluster::request_cluster_size(3);
 
     let env = IntegrationEnv::setup_pix_with(shapes::entry_config()?).await?;
-    let (session, exit_addr) = env
-        .open_pix_session_with(
-            HOPS,
-            HOPS,
-            shapes::surb_balancer(),
-            hoprd_integration_test::SessionTarget::ExitNode(0),
-        )
-        .await?;
-    let exit = node_for(&env, exit_addr)?;
-    let before = pix::sample_exit(&exit).await?;
+    let (session, exit, before) =
+        open_session(&env, hoprd_integration_test::SessionTarget::ExitNode(0)).await?;
     let paid_before = pix::node_balances(&exit).await?;
 
     let gate_before = pix_exit::sample(&exit).await?;
@@ -646,16 +655,8 @@ async fn a_browsing_session_sustains_its_cycles() -> anyhow::Result<()> {
     cluster::request_cluster_size(3);
 
     let env = IntegrationEnv::setup_pix_with(shapes::entry_config()?).await?;
-    let (session, exit_addr) = env
-        .open_pix_session_with(
-            HOPS,
-            HOPS,
-            shapes::surb_balancer(),
-            hoprd_integration_test::SessionTarget::ExitNode(0),
-        )
-        .await?;
-    let exit = node_for(&env, exit_addr)?;
-    let before = pix::sample_exit(&exit).await?;
+    let (session, exit, before) =
+        open_session(&env, hoprd_integration_test::SessionTarget::ExitNode(0)).await?;
     let paid_before = pix::node_balances(&exit).await?;
 
     let gate_before = pix_exit::sample(&exit).await?;
@@ -761,11 +762,7 @@ async fn a_download_session_sustains_its_cycles() -> anyhow::Result<()> {
     .await?;
 
     let env = IntegrationEnv::setup_pix_with(shapes::entry_config()?).await?;
-    let (session, exit_addr) = env
-        .open_pix_session_with(HOPS, HOPS, shapes::surb_balancer(), service.target())
-        .await?;
-    let exit = node_for(&env, exit_addr)?;
-    let before = pix::sample_exit(&exit).await?;
+    let (session, exit, before) = open_session(&env, service.target()).await?;
     let paid_before = pix::node_balances(&exit).await?;
 
     let gate_before = pix_exit::sample(&exit).await?;
@@ -855,11 +852,7 @@ async fn an_upload_session_completes_on_fill() -> anyhow::Result<()> {
     let service = udp_service::spawn(udp_service::Mode::Sink).await?;
 
     let env = IntegrationEnv::setup_pix_with(shapes::entry_config()?).await?;
-    let (session, exit_addr) = env
-        .open_pix_session_with(HOPS, HOPS, shapes::surb_balancer(), service.target())
-        .await?;
-    let exit = node_for(&env, exit_addr)?;
-    let before = pix::sample_exit(&exit).await?;
+    let (session, exit, before) = open_session(&env, service.target()).await?;
     let paid_before = pix::node_balances(&exit).await?;
 
     let gate_before = pix_exit::sample(&exit).await?;
@@ -935,18 +928,12 @@ async fn a_mixed_session_sustains_its_cycles() -> anyhow::Result<()> {
 
     let (_env, session, exit, before) = step("setup", async {
         let env = IntegrationEnv::setup_pix_with(shapes::entry_config()?).await?;
-        let (session, exit_addr) = env
-            .open_pix_session_with(
-                HOPS,
-                HOPS,
-                shapes::surb_balancer(),
-                hoprd_integration_test::SessionTarget::ExitNode(0),
-            )
-            .await?;
-        let exit = node_for(&env, exit_addr)?;
-        let before = pix::sample_exit(&exit).await?;
+        let (session, exit, before) =
+            open_session(&env, hoprd_integration_test::SessionTarget::ExitNode(0)).await?;
+        // Read again after the open: the strategy registers each counter on first use, so on a
+        // fresh Exit `before` is empty whether or not the build has the counters.
         anyhow::ensure!(
-            before.observable(),
+            pix::sample_exit(&exit).await?.observable(),
             "the Exit exposes no hopr_strategy_pix_* counters at all — it was built without \
              `hopr-strategy/telemetry`, so nothing here can be measured"
         );
