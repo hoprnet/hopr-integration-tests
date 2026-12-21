@@ -59,7 +59,7 @@ Not in CI: upload_survival (T24 with a shrunk opener cache; fails end to end on 
 
 `wireguard.rs` runs gnosis_vpn-testenv's diagnostic tests on the HOPR layer: gnosis_vpn-client's
 WireGuard session (`IntegrationEnv::open_vpn_session`: 1 hop, `Segmentation | NoDelay`, maxed-out
-SURBs, the ping-to-main SURB ramp, robust flow control, PIX off). Its far end echoes, sinks or pushes
+SURBs, the ping-to-main SURB ramp, PIX off). Its far end echoes, sinks or pushes
 WireGuard-sized datagrams, or terminates TCP: smoltcp runs at both ends of the tunnel, one IP packet
 per 1452 B datagram, with ICMP pings next to the transfer. Tests use testenv's thresholds. One
 3-node cluster with a flat 1 ms latency profile, so `delay_link` can impair a link at runtime.
@@ -106,7 +106,7 @@ removal, liveness watchdog) and T12 (the ping-tier mask), T25–T29, T32, T33 (r
 | S2    | 2-hop session                                                     | 10 MiB, ≥99 %, SHA (A1); baseline >50 % inside fault scenarios                                        |
 | S3    | 3-hop session                                                     | baseline >50 %, inside fault scenarios only                                                           |
 | S4    | Return-path relayer spread (hoprnet#8331)                         | ≥ cand−1 active relayers, imbalance ≤3 (not gated)                                                    |
-| R1    | Return relay death; entry reassembly recovers                     | recovery ≤15 s beyond the healthy ramp, no stall >15 s, steady state, SHA intact: the recovery checks |
+| R1    | Return relay death; entry reassembly recovers                     | recovery and longest stall ≤15 s (30 s at 3 hops) past the ramp, steady state, SHA: recovery checks   |
 | R2    | Forward relay death; exit sequencer recovers                      | the recovery checks                                                                                   |
 | R3    | Relay death on both paths at 1 / 2 / 3 hops                       | the recovery checks                                                                                   |
 | R4    | Exit-only detection: exit↔relay link cut (1 / 2 hops)            | the recovery checks                                                                                   |
@@ -177,6 +177,30 @@ S = strict assertion, w = exercised but weakly or not asserted.
 - Each tier is its own job. The merge queue and dispatches run `pr` only; the schedule runs both
   tiers, and the label runs `nightly` on a PR before it is queued. The full table is in the README, under CI.
 - The pass marker's fingerprint carries the tier and shard, so a merge gate never reuses a nightly green.
+
+## Cross-version legs (#115)
+
+The schedule runs the `pr` tier twice more, each time with one side on a version still in the
+field: `old-node` (newest hoprd `v5.*` release) and `old-edge` (the edgli rev the latest
+gnosis_vpn-client release locks). The README, under CI, says how the refs are chosen and when a leg
+is skipped.
+
+A cross leg runs the tests that need both sides to agree on the wire, Session and PIX protocol,
+and that the old version passes against itself. A test of a fix newer than the old
+release would go red on every leg and say nothing about compatibility.
+
+| Test                  | Cross legs | Why                                                                    |
+| --------------------- | ---------- | ---------------------------------------------------------------------- |
+| A1 `zero_one_two_hop` | yes        | packet, SURB and Session format at 0, 1 and 2 hops, SHA intact         |
+| `wireguard` short TCP | yes        | the Session configuration gnosis_vpn-client ships                      |
+| C1, C2 `pix`          | yes        | PIX deposits, budget and sweep between the Entry and the Exit          |
+| D4 `pix_shapes` mixed | yes        | strict share accounting at the production geometry (P3, P6-P8)         |
+| `dead_last_hop`       | no         | the entry's probing: an old edgli fails for a missing fix, not a break |
+| the nightly tier      | no         | resilience of one implementation, not interop; about 200 min per leg   |
+
+About 27 minutes of tests per leg. The legs fill the runner that the nightly shards leave free, so
+the night ends no later. The test crate builds against the old edgli. When it no longer does, the
+`old-edge` leg fails at build with the compile error.
 
 ## Measured locally
 
