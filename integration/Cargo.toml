@@ -13,6 +13,7 @@ edgli = { git = "https://github.com/hoprnet/edge-client", branch = "main", defau
   "runtime-tokio",
   "blokli",
   "pix-test",
+  "tile-pipeline",
 ] }
 
 # Here only for hopr-lib's `telemetry`. MUST name what edgli names or the lock carries two
