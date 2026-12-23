@@ -195,26 +195,30 @@ except ImportError:
     features_sec = re.search(r'(?ms)^\[features\]\s*(.*?)(?:^\[|\Z)', os.environ['EDGLI_MANIFEST'])
     has_tile_pipeline = bool(features_sec and re.search(r'(?m)^tile-pipeline\s*=', features_sec.group(1)))
 
+def update_default(match):
+    items = [t.strip() for t in match.group(2).split(",") if t.strip() and t.strip() != '"tile-pipeline"']
+    if has_tile_pipeline:
+        items.append('"tile-pipeline"')
+    return match.group(1) + ", ".join(items) + match.group(3)
+
+src, n_def = re.subn(
+    r'^(default\s*=\s*\[)([^\]]*)(\])',
+    update_default,
+    src,
+    count=1,
+    flags=re.M,
+)
+feat_target = '["edgli/tile-pipeline"]' if has_tile_pipeline else "[]"
+src, n_feat = re.subn(
+    r'^tile-pipeline\s*=\s*\[[^\]]*\]',
+    f'tile-pipeline = {feat_target}',
+    src,
+    count=1,
+    flags=re.M,
+)
+if n_def == 0 or n_feat == 0:
+    sys.exit(f"pin_edgli: expected default and tile-pipeline entries under [features] in {path}")
 if not has_tile_pipeline:
-    src, n_def = re.subn(
-        r'^(default\s*=\s*\[)([^\]]*)(\])',
-        lambda m: m.group(1) + ", ".join(
-            tok for tok in (t.strip() for t in m.group(2).split(","))
-            if tok and tok != '"tile-pipeline"'
-        ) + m.group(3),
-        src,
-        count=1,
-        flags=re.M,
-    )
-    src, n_feat = re.subn(
-        r'^tile-pipeline\s*=\s*\[[^\]]*\]',
-        'tile-pipeline = []',
-        src,
-        count=1,
-        flags=re.M,
-    )
-    if n_def == 0 or n_feat == 0:
-        sys.exit(f"pin_edgli: expected default and tile-pipeline entries under [features] in {path}")
     print("  tile-pipeline disabled (absent from pinned edge-client manifest)")
 
 open(path, 'w').write(src)
