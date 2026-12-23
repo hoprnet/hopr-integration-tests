@@ -13,7 +13,6 @@ edgli = { git = "https://github.com/hoprnet/edge-client", branch = "main", defau
   "runtime-tokio",
   "blokli",
   "pix-test",
-  "tile-pipeline",
 ] }
 
 # Here only for hopr-lib's `telemetry`. MUST name what edgli names or the lock carries two
@@ -59,6 +58,10 @@ dtor = "1"
 console-subscriber = { version = "0.5", optional = true }
 
 [features]
+default = ["tile-pipeline"]
+# Forward the tile packet pipeline to edgli. `pin_edgli` strips this when pinning an
+# older edge-client revision (such as `COMPAT=old-edge`) whose manifest lacks the feature.
+tile-pipeline = ["edgli/tile-pipeline"]
 # Executor-starvation profiling: enables the tokio-console layer used by
 # tests/profiling.rs. Build with `--profile tracer` and
 # `RUSTFLAGS="--cfg tokio_unstable --check-cfg cfg(tokio_unstable)"`.

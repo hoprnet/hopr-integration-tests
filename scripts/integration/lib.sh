@@ -185,6 +185,38 @@ for dep, keypat in (("hopr-lib", KEY), ("hopr-strategy", r'\bversion\s*=\s*"[^"]
     src = src[: ours.start()] + mirrored + src[ours.end() :]
     print(f"  {dep} mirrored from edge-client: {key.group(0)}")
 
+# Older edge-client revisions (such as COMPAT=old-edge from gnosis_vpn-client releases) predate
+# the `tile-pipeline` feature. Disable the default feature and clear its forwarding target while
+# keeping the feature name declared so rustc `--check-cfg` stays warning-free.
+try:
+    import tomllib
+    has_tile_pipeline = "tile-pipeline" in tomllib.loads(os.environ['EDGLI_MANIFEST']).get("features", {})
+except ImportError:
+    features_sec = re.search(r'(?ms)^\[features\]\s*(.*?)(?:^\[|\Z)', os.environ['EDGLI_MANIFEST'])
+    has_tile_pipeline = bool(features_sec and re.search(r'(?m)^tile-pipeline\s*=', features_sec.group(1)))
+
+if not has_tile_pipeline:
+    src, n_def = re.subn(
+        r'^(default\s*=\s*\[)([^\]]*)(\])',
+        lambda m: m.group(1) + ", ".join(
+            tok for tok in (t.strip() for t in m.group(2).split(","))
+            if tok and tok != '"tile-pipeline"'
+        ) + m.group(3),
+        src,
+        count=1,
+        flags=re.M,
+    )
+    src, n_feat = re.subn(
+        r'^tile-pipeline\s*=\s*\[[^\]]*\]',
+        'tile-pipeline = []',
+        src,
+        count=1,
+        flags=re.M,
+    )
+    if n_def == 0 or n_feat == 0:
+        sys.exit(f"pin_edgli: expected default and tile-pipeline entries under [features] in {path}")
+    print("  tile-pipeline disabled (absent from pinned edge-client manifest)")
+
 open(path, 'w').write(src)
 PY
   EDGLI_HOPRLIB_REV="$(locked_hoprlib_rev edge-client "${sha}")" || true
