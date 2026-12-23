@@ -142,6 +142,8 @@ pub fn dimensions() -> edgli::PixGlobalConfig {
 /// could refuse a deposit for a reason no assertion names.
 pub fn entry_config(budget: HoprBalance) -> anyhow::Result<edgli::PixEntryConfig> {
     Ok(edgli::PixEntryConfig {
+        // The network's original deposit pool, as before the pool id existed.
+        pool_id: Default::default(),
         strategy: edgli::PixEntryStrategy {
             price_per_byte: PRICE_PER_BYTE.parse().context("PRICE_PER_BYTE")?,
             max_ssa_allocation: MAX_SSA_ALLOCATION.parse().context("MAX_SSA_ALLOCATION")?,
@@ -423,6 +425,10 @@ pub fn sample_entry() -> PixCounters {
 /// started depending on it.
 const OUTCOME_LABEL: &str = "outcome";
 
+/// The label naming the deposit pool of a series. hopr-strategy puts it on every
+/// `hopr_strategy_pix_*` family since it runs one strategy per pool (hoprnet/hopr-strategy#215).
+const POOL_LABEL: &str = "pool";
+
 /// The value of the label named `name` in a Prometheus label set (`a="1",b="2"`).
 ///
 /// By name rather than by position. `{outcome="timeout"}` and `{session_id="…",outcome="timeout"}`
@@ -447,6 +453,9 @@ pub(crate) fn label_value<'a>(labels: &'a str, name: &str) -> Option<&'a str> {
 /// Labelled series are keyed `<family>/<outcome>` so `deposit_tracking{outcome="confirmed"}` and
 /// `{outcome="timeout"}` stay apart — they mean opposite things, and summing them would report a
 /// Session whose every deposit timed out as one whose every deposit landed.
+///
+/// The [`POOL_LABEL`] is dropped first, so a family keeps the key it has without that label and
+/// reads as the sum over the node's pools.
 fn parse(body: &str) -> PixCounters {
     const PREFIX: &str = "hopr_strategy_pix_";
     let mut families: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
@@ -460,11 +469,24 @@ fn parse(body: &str) -> PixCounters {
         if !name.starts_with(PREFIX) {
             continue;
         }
-        let key = match line
+        // Without the pool label a family keeps the key it had before hopr-strategy added it; the
+        // pools of one node then sum below. These scenarios run one pool.
+        let labels = line
             .split_once('{')
             .and_then(|(_, rest)| rest.split_once('}'))
-        {
-            Some((labels, _)) => match label_value(labels, OUTCOME_LABEL) {
+            .map(|(labels, _)| {
+                labels
+                    .split(',')
+                    .filter(|pair| {
+                        pair.split_once('=')
+                            .is_none_or(|(key, _)| key.trim() != POOL_LABEL)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .filter(|labels| !labels.is_empty());
+        let key = match labels.as_deref() {
+            Some(labels) => match label_value(labels, OUTCOME_LABEL) {
                 Some(outcome) => format!("{name}/{outcome}"),
                 // A labelled family carrying no `outcome` keys on its whole label set. Not on the
                 // family alone, which would sum series that mean different things — the mistake
@@ -586,6 +608,32 @@ hopr_packets_count{type="forwarded"} 99999
             healthy.observable(),
             "the family exists, so the build does have telemetry — only that one label is unused"
         );
+    }
+
+    /// hopr-strategy labels every series with its deposit pool. Read through the accessors the
+    /// scenarios use, a pool-labelled exposition must give what the unlabelled one gave: taken as
+    /// part of the key, the label makes every family read as absent.
+    #[test]
+    fn a_pool_label_should_not_change_the_key_of_a_family() {
+        let c = parse(&format!(
+            "{SWEEPS}{{pool=\"0\"}} 4\n\
+             {DEPOSIT_TRACKING}{{outcome=\"confirmed\",pool=\"0\"}} 5\n\
+             {DEPOSIT_TRACKING}{{pool=\"0\",outcome=\"timeout\"}} 2\n"
+        ));
+        assert_eq!(c.sweeps(), Some(4));
+        assert_eq!(c.deposits_confirmed(), Some(5));
+        assert_eq!(c.deposits_timed_out(), Some(2));
+    }
+
+    #[test]
+    fn the_pools_of_one_node_should_sum_into_one_family() {
+        let c = parse(&format!(
+            "{DEPOSIT_TRACKING}{{outcome=\"confirmed\",pool=\"0\"}} 5\n\
+             {DEPOSIT_TRACKING}{{outcome=\"confirmed\",pool=\"1\"}} 3\n\
+             {DEPOSIT_TRACKING}{{outcome=\"timeout\",pool=\"1\"}} 2\n"
+        ));
+        assert_eq!(c.deposits_confirmed(), Some(8));
+        assert_eq!(c.deposits_timed_out(), Some(2));
     }
 
     /// A registered family at zero is a different statement from an absent one: the first says the
