@@ -298,6 +298,8 @@ fn per_cycle() -> anyhow::Result<hoprd_integration_test::HoprBalance> {
 fn entry_config() -> anyhow::Result<edgli::PixEntryConfig> {
     let per_cycle = per_cycle()?;
     Ok(edgli::PixEntryConfig {
+        // The network's original deposit pool, as before the pool id existed.
+        pool_id: Default::default(),
         strategy: edgli::PixEntryStrategy {
             price_per_byte: price().parse()?,
             max_ssa_allocation: per_cycle * 2u64,

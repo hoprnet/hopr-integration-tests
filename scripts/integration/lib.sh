@@ -168,7 +168,10 @@ print(f"  edgli pinned: {pinned.splitlines()[0]}")
 # The direct `hopr-lib` / `hopr-strategy` MUST name what edgli resolves, else the lock carries two
 # copies and metrics are registered by one and incremented by the other.
 KEY = r'\b(?:branch|rev|tag)\s*=\s*"[^"]*"'
-for dep, keypat in (("hopr-lib", KEY), ("hopr-strategy", r'\bversion\s*=\s*"[^"]*"')):
+# hopr-strategy is a released version on edge-client's main. A PR that needs an unreleased one
+# names its git source instead, so the whole source is mirrored, whichever form it has.
+SOURCE = r'\b(?:version|git|branch|rev|tag)\s*=\s*"[^"]*"'
+for dep, keypat in (("hopr-lib", KEY), ("hopr-strategy", SOURCE)):
     stanza_re = r'^' + dep + r'\s*=\s*\{.*?\}'
     ours = re.search(stanza_re, src, re.S | re.M)
     if not ours:
@@ -176,14 +179,18 @@ for dep, keypat in (("hopr-lib", KEY), ("hopr-strategy", r'\bversion\s*=\s*"[^"]
     theirs = re.search(stanza_re, os.environ['EDGLI_MANIFEST'], re.S | re.M)
     if not theirs:
         sys.exit(f"pin_edgli: edge-client's manifest has no `{dep}` stanza to mirror")
-    key = re.search(keypat, theirs.group(0))
-    if not key:
+    keys = re.findall(keypat, theirs.group(0))
+    if not keys:
         sys.exit(f"pin_edgli: edge-client pins {dep} without a key this can mirror")
-    mirrored, n = re.subn(keypat, key.group(0), ours.group(0), count=1)
+    key = ", ".join(keys)
+    # Our first key takes all of theirs, our other source keys go.
+    mirrored, n = re.subn(keypat, key, ours.group(0), count=1)
     if n == 0:
         sys.exit(f"pin_edgli: our `{dep}` stanza carries no key to mirror onto")
+    head, tail = mirrored.split(key, 1)
+    mirrored = head + key + re.sub(r',\s*' + keypat, '', tail)
     src = src[: ours.start()] + mirrored + src[ours.end() :]
-    print(f"  {dep} mirrored from edge-client: {key.group(0)}")
+    print(f"  {dep} mirrored from edge-client: {key}")
 
 open(path, 'w').write(src)
 PY

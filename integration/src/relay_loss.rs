@@ -557,6 +557,8 @@ pub fn entry_config() -> anyhow::Result<edgli::PixEntryConfig> {
     let widest: crate::HoprBalance = format!("{PRICE_PER_BYTE_WXHOPR:.10} wxHOPR").parse()?;
     let widest = widest * quota_range_max();
     Ok(edgli::PixEntryConfig {
+        // The network's original deposit pool, as before the pool id existed.
+        pool_id: Default::default(),
         strategy: edgli::PixEntryStrategy {
             price_per_byte: format!("{PRICE_PER_BYTE_WXHOPR:.10} wxHOPR").parse()?,
             max_ssa_allocation: widest * 2u64,

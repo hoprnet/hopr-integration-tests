@@ -455,6 +455,8 @@ pub fn per_cycle() -> anyhow::Result<crate::HoprBalance> {
 pub fn entry_config() -> anyhow::Result<edgli::PixEntryConfig> {
     let per_cycle = per_cycle()?;
     Ok(edgli::PixEntryConfig {
+        // The network's original deposit pool, as before the pool id existed.
+        pool_id: Default::default(),
         strategy: edgli::PixEntryStrategy {
             price_per_byte: format!("{PRICE_PER_BYTE_WXHOPR:.10} wxHOPR").parse()?,
             // Twice one deposit: a ceiling, not a budget, and one cycle must never be marginally
