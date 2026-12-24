@@ -95,3 +95,9 @@ debug-assertions = true
 [profile.flamegraph]
 inherits = "release"
 debug = true
+
+# CORE-1444: edgli's own [patch] is ignored when it is built as a dependency, so repeat it here.
+# Remove once hopr-impls#149 is published.
+[patch.crates-io]
+hopr-ct-full-network = { git = "https://github.com/hoprnet/hopr-impls", branch = "feature/core-1444-a-freshly-booted-edgli-finds-no-1-hop-path" }
+hopr-network-graph = { git = "https://github.com/hoprnet/hopr-impls", branch = "feature/core-1444-a-freshly-booted-edgli-finds-no-1-hop-path" }

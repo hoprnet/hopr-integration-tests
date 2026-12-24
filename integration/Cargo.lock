@@ -9946,3 +9946,13 @@ dependencies = [
  "cc",
  "pkg-config",
 ]
+
+[[patch.unused]]
+name = "hopr-ct-full-network"
+version = "0.12.1"
+source = "git+https://github.com/hoprnet/hopr-impls?branch=feature%2Fcore-1444-a-freshly-booted-edgli-finds-no-1-hop-path#d3c754178d3f9a6c3bdca9b284156bb7ccda69ac"
+
+[[patch.unused]]
+name = "hopr-network-graph"
+version = "0.13.2"
+source = "git+https://github.com/hoprnet/hopr-impls?branch=feature%2Fcore-1444-a-freshly-booted-edgli-finds-no-1-hop-path#d3c754178d3f9a6c3bdca9b284156bb7ccda69ac"
