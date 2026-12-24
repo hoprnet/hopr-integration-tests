@@ -141,24 +141,19 @@ pub fn dimensions() -> edgli::PixGlobalConfig {
 /// already well under what the Safe holds, and a second floor would just be a second thing that
 /// could refuse a deposit for a reason no assertion names.
 pub fn entry_config(budget: HoprBalance) -> anyhow::Result<edgli::PixEntryConfig> {
-    Ok(edgli::PixEntryConfig {
-        // The network's original deposit pool, as before the pool id existed.
-        pool_id: Default::default(),
-        strategy: edgli::PixEntryStrategy {
+    Ok(crate::edge_api::pix_entry_config(
+        edgli::PixEntryStrategy {
             price_per_byte: PRICE_PER_BYTE.parse().context("PRICE_PER_BYTE")?,
             max_ssa_allocation: MAX_SSA_ALLOCATION.parse().context("MAX_SSA_ALLOCATION")?,
             max_spend_per_window: budget,
             spend_window: SPEND_WINDOW,
             ..Default::default()
         },
-        pool: edgli::PixEntryPool {
+        edgli::PixEntryPool {
             max_deposit_tracking_time: MAX_DEPOSIT_TRACKING_TIME,
             ..Default::default()
         },
-        // Only the Curvy pool keeps durable state; `pix-test` selects secp256k1, which ignores it.
-        state_dir: None,
-        state_password: "integration test".to_owned().into(),
-    })
+    ))
 }
 
 /// Bytes of Exit → Entry traffic one deposit buys, for [`dimensions`].

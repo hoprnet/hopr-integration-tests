@@ -199,8 +199,16 @@ release would go red on every leg and say nothing about compatibility.
 | the nightly tier      | no         | resilience of one implementation, not interop; about 200 min per leg   |
 
 About 27 minutes of tests per leg. The legs fill the runner that the nightly shards leave free, so
-the night ends no later. The test crate builds against the old edgli. When it no longer does, the
-`old-edge` leg fails at build with the compile error.
+the night ends no later.
+
+The test crate must build against two edgli versions: edge-client `main` and the one the latest
+gnosis_vpn-client release ships.
+When an edge-client change breaks the older one:
+
+1. Keep every call that differs in `integration/src/edge_api.rs`, behind one function.
+2. Add a line to `PROBES` in `integration/build.rs`. It sets a `cfg` when the edgli that cargo
+   resolved has the new field, argument or return type. Use that `cfg` in the function.
+3. Remove both once the latest client release has the change too.
 
 ## Measured locally
 
