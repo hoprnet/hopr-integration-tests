@@ -174,6 +174,8 @@ build output to `nix-build.log`, so a long build can look like it has stopped.
 
 **`pr.yaml`** runs on every PR and in the merge queue: title check, shell lint, `fmt` + `clippy`
 and unit tests (depot). Before compiling, it pins `edgli` the same way `run.sh` does (see below).
+It also builds the `old-edge` suites against the edgli that the latest gnosis_vpn-client release
+ships, so a change that would stop that nightly leg fails on the PR.
 
 **`integration.yaml`** runs [`scripts/integration/run.sh`](scripts/integration/run.sh) on the
 dedicated self-hosted runners. It is triggered by:

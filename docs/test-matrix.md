@@ -202,7 +202,7 @@ About 27 minutes of tests per leg. The legs fill the runner that the nightly sha
 the night ends no later.
 
 The test crate must build against two edgli versions: edge-client `main` and the one the latest
-gnosis_vpn-client release ships.
+gnosis_vpn-client release ships. `pr.yaml` checks both ("Build against the shipped edge-client").
 When an edge-client change breaks the older one:
 
 1. Keep every call that differs in `integration/src/edge_api.rs`, behind one function.
