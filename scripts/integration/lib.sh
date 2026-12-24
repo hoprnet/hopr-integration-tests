@@ -246,6 +246,23 @@ pin_deps() {
   pin_edgli "${sha}"
 }
 
+# The PR checks' entry point for the `old-edge` leg: the suites it runs (`run_tier`'s pr tier without
+# `dead_last_hop`) must build against the edgli the latest gnosis_vpn-client release ships.
+check_shipped_edgli() {
+  local tag sha
+  read -r tag sha < <(shipped_edgli_rev) || {
+    echo "could not read the edgli rev of the latest gnosis_vpn-client release" >&2
+    return 1
+  }
+  echo "gnosis_vpn-client ${tag} ships edge-client ${sha}"
+  pin_edgli "${sha}" || return 1
+  cargo check --manifest-path "${LIB_ROOT}/integration/Cargo.toml" \
+    --test integration --test wireguard --test pix --test pix_shapes || {
+    echo "::error::the tests no longer build against edge-client ${sha:0:8}, which gnosis_vpn-client ${tag} ships. Bridge the change in integration/src/edge_api.rs (docs/test-matrix.md, Cross-version legs)." >&2
+    return 1
+  }
+}
+
 # Bring up a docker-free local HOPR chain: anvil, the contract deploy, then bloklid
 # serving GraphQL. Blocks until killed. Run it backgrounded via chain_start.
 chain_up() {

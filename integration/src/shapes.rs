@@ -404,10 +404,8 @@ pub fn per_cycle() -> anyhow::Result<crate::HoprBalance> {
 /// being over `max_ssa_allocation`.
 pub fn entry_config() -> anyhow::Result<edgli::PixEntryConfig> {
     let per_cycle = per_cycle()?;
-    Ok(edgli::PixEntryConfig {
-        // The network's original deposit pool, as before the pool id existed.
-        pool_id: Default::default(),
-        strategy: edgli::PixEntryStrategy {
+    Ok(crate::edge_api::pix_entry_config(
+        edgli::PixEntryStrategy {
             price_per_byte: format!("{PRICE_PER_BYTE_WXHOPR:.10} wxHOPR").parse()?,
             // Twice one deposit: a ceiling, not a budget, and one cycle must never be marginally
             // over it.
@@ -418,16 +416,13 @@ pub fn entry_config() -> anyhow::Result<edgli::PixEntryConfig> {
             spend_window: crate::pix::SPEND_WINDOW,
             ..Default::default()
         },
-        pool: edgli::PixEntryPool {
+        edgli::PixEntryPool {
             // Must stay under the Exit's `max_deposit_wait + max_ssa_delivery_time` (50 s here),
             // or only the single immediate balance check happens before the Exit gives up.
             max_deposit_tracking_time: Duration::from_secs(40),
             ..Default::default()
         },
-        // Only the Curvy pool keeps durable state; `pix-test` selects secp256k1, which ignores it.
-        state_dir: None,
-        state_password: "integration test".to_owned().into(),
-    })
+    ))
 }
 
 /// Point both halves of the run at this profile, before the cluster is brought up.
