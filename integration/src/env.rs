@@ -802,6 +802,14 @@ async fn boot_edgli(
     pix: Option<edgli::PixEntryConfig>,
     channel_allowlist: Option<std::collections::HashSet<Address>>,
 ) -> anyhow::Result<(Edgli, futures::future::AbortHandle)> {
+    let cfg = edgli_config(&extra.safe_address, &extra.module_address, tuning);
+    #[cfg(feature = "tile-pipeline")]
+    tracing::info!(
+        safe = %extra.safe_address,
+        pipeline_engine = ?cfg.protocol.packet.pipeline.engine,
+        "booting Edgli"
+    );
+    #[cfg(not(feature = "tile-pipeline"))]
     tracing::info!(safe = %extra.safe_address, "booting Edgli");
     // A stable per-identity store keeps issued ticket indices across the tests of one binary;
     // redb locks it while a previous Edgli is still shutting down, so retry on that error only.
@@ -814,7 +822,7 @@ async fn boot_edgli(
         }
         .try_into()?;
         match Edgli::new(
-            edgli_config(&extra.safe_address, &extra.module_address, tuning),
+            cfg.clone(),
             hopr_keys,
             BlokliEndpoint::new(blokli_url.parse()?),
             Some(tuning.connector),
@@ -1057,6 +1065,13 @@ fn edgli_config(
     // Slots probes keep while session data is queued (hoprnet#8705, default 0.1). Entry only; see
     // the probe pace in NetTuning::local.
     cfg.protocol.output_priority.probe_share = 0.4;
+    #[cfg(feature = "tile-pipeline")]
+    {
+        // Exercise the tile packet pipeline with the Edge profile on the Entry node
+        // alongside the hoprd Relay and Exit nodes.
+        cfg.protocol.packet.pipeline.engine =
+            edgli::PipelineEngine::Tile(edgli::edge_tile_pipeline_config());
+    }
     cfg
 }
 
