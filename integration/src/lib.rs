@@ -15,6 +15,7 @@
 //! - **External**: set `HOPRD_CLUSTER_DATA_DIR` (+ `HOPRD_LOCALCLUSTER_BIN`).
 
 pub mod cluster;
+pub mod edge_api;
 pub mod env;
 pub mod origination;
 pub mod pix;

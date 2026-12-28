@@ -130,6 +130,34 @@ jobs:
             cargo fmt --check
             cargo clippy -p hoprd-integration-test --all-targets --all-features -- -D warnings
           '
+  shipped-edge:
+    name: Build against the shipped edge-client
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          disable-sudo: false
+          egress-policy: audit
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Nix
+        uses: hoprnet/hopr-workflows/actions/setup-nix@061b4579c870b0fdc008f5ff07a3a500e4fede50 # setup-nix-v2.2.2
+        with:
+          cachix_cache_name: hoprnet
+          cachix_auth_token: ${{ secrets.CACHIX_AUTH_TOKEN }}
+      # The nightly `old-edge` leg builds the tests against the edgli of the latest
+      # gnosis_vpn-client release. A change that needs a newer edgli fails here, not at night.
+      - name: Check the old-edge suites
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: nix develop github:hoprnet/hoprnet --command bash -euo pipefail scripts/integration/lib.sh check_shipped_edgli
   unit:
     name: Unit tests
     # Stage 2: runs only after the cheap hosted stage 1 (shell, lint) is green. No
@@ -203,6 +231,7 @@ jobs:
       - validate-pr-title
       - shell
       - lint
+      - shipped-edge
       - unit
     runs-on: depot-ubuntu-24.04
     permissions: {}

@@ -556,23 +556,19 @@ pub fn entry_config() -> anyhow::Result<edgli::PixEntryConfig> {
     // deposits.
     let widest: crate::HoprBalance = format!("{PRICE_PER_BYTE_WXHOPR:.10} wxHOPR").parse()?;
     let widest = widest * quota_range_max();
-    Ok(edgli::PixEntryConfig {
-        // The network's original deposit pool, as before the pool id existed.
-        pool_id: Default::default(),
-        strategy: edgli::PixEntryStrategy {
+    Ok(crate::edge_api::pix_entry_config(
+        edgli::PixEntryStrategy {
             price_per_byte: format!("{PRICE_PER_BYTE_WXHOPR:.10} wxHOPR").parse()?,
             max_ssa_allocation: widest * 2u64,
             max_spend_per_window: per_cycle * BUDGETED_CYCLES,
             spend_window: crate::pix::SPEND_WINDOW,
             ..Default::default()
         },
-        pool: edgli::PixEntryPool {
+        edgli::PixEntryPool {
             max_deposit_tracking_time: Duration::from_secs(40),
             ..Default::default()
         },
-        state_dir: None,
-        state_password: "integration test".to_owned().into(),
-    })
+    ))
 }
 
 /// Point both halves of the run at this profile, before the cluster is brought up.

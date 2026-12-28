@@ -297,23 +297,19 @@ fn per_cycle() -> anyhow::Result<hoprd_integration_test::HoprBalance> {
 
 fn entry_config() -> anyhow::Result<edgli::PixEntryConfig> {
     let per_cycle = per_cycle()?;
-    Ok(edgli::PixEntryConfig {
-        // The network's original deposit pool, as before the pool id existed.
-        pool_id: Default::default(),
-        strategy: edgli::PixEntryStrategy {
+    Ok(hoprd_integration_test::edge_api::pix_entry_config(
+        edgli::PixEntryStrategy {
             price_per_byte: price().parse()?,
             max_ssa_allocation: per_cycle * 2u64,
             max_spend_per_window: per_cycle * BUDGETED_CYCLES,
             spend_window: pix::SPEND_WINDOW,
             ..Default::default()
         },
-        pool: edgli::PixEntryPool {
+        edgli::PixEntryPool {
             max_deposit_tracking_time: pix::MAX_DEPOSIT_TRACKING_TIME,
             ..Default::default()
         },
-        state_dir: None,
-        state_password: "integration test".to_owned().into(),
-    })
+    ))
 }
 
 /// Point both halves of the run at this profile, before the cluster is brought up.
