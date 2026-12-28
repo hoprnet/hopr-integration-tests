@@ -50,10 +50,16 @@ use crate::{
 /// A shared cluster boots several edglis in one process, and the previous one's listener is not
 /// always released by the time the next binds.
 fn edge_p2p_port() -> u16 {
-    static BOOTS: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
-    p2p_port_base()
-        + cluster::MAX_CLUSTER_SIZE as u16
-        + BOOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    let boot = EDGE_BOOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    p2p_port_base() + cluster::MAX_CLUSTER_SIZE as u16 + boot
+}
+
+static EDGE_BOOTS: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+/// The node index the localcluster latency relays will see for the next Edgli to boot: they derive
+/// a peer's index from its source port, so a latency profile can shape Edgli's links by this index.
+pub fn next_edge_node_index() -> usize {
+    cluster::MAX_CLUSTER_SIZE + EDGE_BOOTS.load(std::sync::atomic::Ordering::Relaxed) as usize
 }
 
 /// Response buffer a PIX Session provisions, in bytes (22 SURBs at the 1452 B Session MTU). See
@@ -685,23 +691,42 @@ impl IntegrationEnv {
         capabilities: edgli::hopr_lib::exports::transport::SessionCapabilities,
         main_tier: SurbBalancerConfig,
     ) -> anyhow::Result<HoprSession> {
+        self.open_vpn_session_as(
+            target,
+            capabilities,
+            main_tier,
+            false,
+            None,
+        )
+        .await
+    }
+
+    /// [`Self::open_vpn_session`] with PIX on or off, as gnosis_vpn-client's `pix.ping_main` sets it,
+    /// and its `flow_control`: `robust()` up to v1.4.0, `None` since gnosis_vpn-client#1144.
+    pub async fn open_vpn_session_as(
+        &self,
+        target: SessionTarget,
+        capabilities: edgli::hopr_lib::exports::transport::SessionCapabilities,
+        main_tier: SurbBalancerConfig,
+        pix: bool,
+        flow_control: Option<edgli::FlowControlConfig>,
+    ) -> anyhow::Result<HoprSession> {
         use edgli::hopr_lib::exports::transport::PACKET_PAYLOAD_SIZE;
 
         let ping_tier = vpn_surb_tier(VPN_PING_TIER);
+        let cfg = HoprSessionClientConfig {
+            forward_path: HopRouting::try_from(1)?,
+            return_path: HopRouting::try_from(1)?,
+            capabilities,
+            max_surbs_per_data_packet: PACKET_PAYLOAD_SIZE / SURB_SIZE,
+            surb_management: Some(ping_tier),
+            flow_control,
+            ..Default::default()
+        };
+        let cfg = if pix { self.edgli.with_pix(cfg)? } else { cfg };
         let (session, configurator) = self
             .edgli
-            .connect_to(
-                self.dest_for(1)?,
-                target,
-                HoprSessionClientConfig {
-                    forward_path: HopRouting::try_from(1)?,
-                    return_path: HopRouting::try_from(1)?,
-                    capabilities,
-                    max_surbs_per_data_packet: PACKET_PAYLOAD_SIZE / SURB_SIZE,
-                    surb_management: Some(ping_tier),
-                    ..Default::default()
-                },
-            )
+            .connect_to(self.dest_for(1)?, target, cfg)
             .await?;
         tokio::spawn(async move {
             let lerp = |from: u64, to: u64, step: u64| {

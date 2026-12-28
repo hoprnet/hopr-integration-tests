@@ -199,6 +199,44 @@ pix-shapes *scenarios:
       pin_deps
       exec bash scripts/integration/run-binchain.sh'
 
+# PIX fill over a lossy, long-RTT download (GnosisVPN 2026-12-15). See
+# integration/tests/return_fill_stall.rs. Needs a HOPRD_SRC whose localcluster has per-node and per-link
+# loss (hoprd#355). Each scenario shapes its own cluster, so each runs alone, on one shared chain.
+#   RETURN_FILL_RTT_MS=150 RETURN_FILL_LOSS=0.02 just return-fill-stall lossy_download_fill_on_should_keep_pings_on_time
+return-fill-stall *scenarios:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source scripts/integration/lib.sh
+    pix_build '{{hoprd_src}}'
+    # REUSE_CHAIN=1 keeps the result-bloklid/result-foundry already built: bloklid from source is heavy.
+    [ "${REUSE_CHAIN:-}" = 1 ] && [ -e result-bloklid ] && [ -e result-foundry ] || just build-chain
+    pix_check_hoprd "${HOPRD_BIN}"
+    grep -qa 'per_link loss' "${HOPRD_LOCALCLUSTER_BIN}" || {
+      echo "${HOPRD_LOCALCLUSTER_BIN} has no per-link loss; build HOPRD_SRC with hoprd#355." >&2
+      exit 1
+    }
+    it_env
+    export TEST_TARGET=return_fill_stall HOPRNET_SHELL='{{hoprnet}}'
+    export HOPRD_KEEP_ARTIFACTS="${HOPRD_KEEP_ARTIFACTS:-1}"
+    scenarios='{{scenarios}}'
+    [ -n "${scenarios}" ] || scenarios="clean_long_link_fill_on_should_keep_pings_on_time
+      lossy_download_fill_on_should_keep_pings_on_time
+      lossy_download_fill_off_should_keep_pings_on_time
+      lossy_upload_fill_on_should_keep_pings_on_time
+      lossy_download_fill_on_no_frame_age_should_keep_pings_on_time"
+    chain_start
+    trap chain_stop EXIT
+    export CHAIN_SHARED=1 SCENARIO_LIST="${scenarios}"
+    with_restored_manifest bash -c '
+      set -euo pipefail
+      source scripts/integration/lib.sh
+      pin_deps
+      rc=0
+      for scenario in ${SCENARIO_LIST}; do
+        SCENARIOS="${scenario}" bash scripts/integration/run-binchain.sh || rc=1
+      done
+      exit "${rc}"'
+
 # Run a CI tier locally: the same suites as `run.sh` (lib.sh `run_tier`), from the binaries built
 # here rather than resolved refs. Also builds the PIX hoprd + localcluster from HOPRD_SRC, a hoprd
 # git checkout, since the flake's PIX binary is x86_64-linux only. See docs/test-matrix.md.
