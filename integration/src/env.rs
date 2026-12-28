@@ -685,17 +685,31 @@ impl IntegrationEnv {
         capabilities: edgli::hopr_lib::exports::transport::SessionCapabilities,
         main_tier: SurbBalancerConfig,
     ) -> anyhow::Result<HoprSession> {
+        self.open_vpn_session_hops(target, capabilities, main_tier, 1, 1)
+            .await
+    }
+
+    /// [`Self::open_vpn_session`] with its hop counts: a 0-hop return keeps the relayers out of
+    /// one direction, so a fault on them is a fault of the other alone.
+    pub async fn open_vpn_session_hops(
+        &self,
+        target: SessionTarget,
+        capabilities: edgli::hopr_lib::exports::transport::SessionCapabilities,
+        main_tier: SurbBalancerConfig,
+        forward_hops: usize,
+        return_hops: usize,
+    ) -> anyhow::Result<HoprSession> {
         use edgli::hopr_lib::exports::transport::PACKET_PAYLOAD_SIZE;
 
         let ping_tier = vpn_surb_tier(VPN_PING_TIER);
         let (session, configurator) = self
             .edgli
             .connect_to(
-                self.dest_for(1)?,
+                self.dest_for(forward_hops.max(return_hops))?,
                 target,
                 HoprSessionClientConfig {
-                    forward_path: HopRouting::try_from(1)?,
-                    return_path: HopRouting::try_from(1)?,
+                    forward_path: HopRouting::try_from(forward_hops)?,
+                    return_path: HopRouting::try_from(return_hops)?,
                     capabilities,
                     max_surbs_per_data_packet: PACKET_PAYLOAD_SIZE / SURB_SIZE,
                     surb_management: Some(ping_tier),
